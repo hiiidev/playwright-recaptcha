@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "Node16",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true
+  },
+  "files": ["tests/packaging.test.ts"]
+}

@@ -7,7 +7,8 @@ Ported and enhanced from the popular Python library [Xewdy444/Playwright-reCAPTC
 > [!IMPORTANT]
 > **System Requirements**  
 > - **Node.js**: Minimum requirement is **`Node.js >= 18.0.0`**.  
-> - **FFmpeg & FLAC**: To solve reCAPTCHA v2 **audio challenges**, this library uses your system's `ffmpeg` binary to transcode and resample MP3 audio streams into 16kHz mono FLAC for Google's Speech Recognition service. You **must** have `ffmpeg` and `flac` tools installed and accessible in your system's `PATH`.
+> - **Playwright**: Version 1.38.0 or later is required for [`locator.pressSequentially()`](https://playwright.dev/docs/api/class-locator#locator-press-sequentially).
+> - **Built-in audio transcription**: Set `GOOGLE_SPEECH_API_KEY` or pass `googleSpeechApiKey` to the v2 constructor. The library uses `ffmpeg` to convert MP3 audio to 16 kHz mono FLAC. A custom `transcribeAudio` function needs neither the Google key nor FFmpeg.
 
 ---
 
@@ -55,11 +56,21 @@ yarn add recaptcha-playwright
 
 ---
 
+## Upgrading from 1.0.0 to 1.0.1
+
+This patch includes changes that can affect existing callers.
+
+- Pass all timeouts in milliseconds. For example, change `timeout: 30` to `timeout: 30_000`. In v2, `waitTimeout` now covers the entire call, including retries.
+- Remove the `humanTyping` and `typingDelay` options. Audio input uses Playwright 1.38 or later with no added keystroke delay.
+- For built-in audio transcription, set `GOOGLE_SPEECH_API_KEY` or supply `googleSpeechApiKey`. The package no longer includes a key.
+- `CapSolverError` now extends `RecaptchaError`. Check for the more specific class first.
+
+TypeScript projects need Node.js types. Install `@types/node` as a development dependency and include `"node"` in `compilerOptions.types` if your project lists types explicitly.
+
 ## Features
 
 - **reCAPTCHA v2 Solver**:
   - **Audio Challenge**: Automatically downloads MP3 audio, converts it via `ffmpeg`, and transcribes text using Google Speech Recognition.
-  - **Human Typing Simulation**: Mimics human keystrokes with realistic delays (60ms ~ 160ms jitter) and natural thinking pauses before clicking verify.
   - **Image Challenge (CapSolver)**: Full integration with CapSolver API for 3x3 and 4x4 image classification with dynamic tile reloading support.
   - **Direct Checkbox Pass**: Intercepts the response immediately if clicking the checkbox passes without a challenge.
 - **reCAPTCHA v3 Interceptor**:
@@ -73,7 +84,9 @@ yarn add recaptcha-playwright
 
 ## Usage Examples
 
-### 1. reCAPTCHA v2 (Audio Challenge with Human Typing)
+### 1. reCAPTCHA v2 (Audio Challenge)
+
+The audio input is cleared before each answer. The solver calls `pressSequentially()` once with the entire text and no added delay.
 
 ```javascript
 import { chromium } from 'playwright';
@@ -84,11 +97,7 @@ const page = await browser.newPage();
 
 await page.goto('https://www.google.com/recaptcha/api2/demo');
 
-const solver = new recaptchav2.Solver(page, {
-  attempts: 5,
-  humanTyping: true,       // Simulates character-by-character human typing
-  typingDelay: [60, 160],  // Jitter range per keystroke in milliseconds
-});
+const solver = new recaptchav2.Solver(page, { attempts: 5 });
 
 try {
   // Solve reCAPTCHA v2
@@ -157,7 +166,7 @@ const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage();
 
 // 1. Initialize solver listener before navigation
-const solver = new recaptchav3.Solver(page, { timeout: 30 });
+const solver = new recaptchav3.Solver(page, { timeout: 30_000 });
 
 try {
   // 2. Navigate to page
@@ -226,6 +235,16 @@ const solver = new recaptchav2.Solver(page, {
 
 ---
 
+## Timeouts and retries
+
+Use one active call per solver instance. Wait for it to finish before starting the next call on that instance.
+
+- **v2** uses `solveRecaptcha({ waitTimeout: 30_000 })` as the time limit for the entire call, including all attempts. With `wait: false` (the default), missing frames cause an immediate `RecaptchaNotFoundError`. Set `wait: true` to wait for the frames within the same time limit.
+- **v2** allows five attempts by default. A per-call `attempts` value overrides the constructor setting. Each new audio or image challenge counts as an attempt, including those with no transcription or classification result. Dependency failures stop the call immediately. A custom transcriber that outlives the timeout must handle its own cleanup. The solver ignores its late result.
+- **v3** uses the constructor's `timeout` (default `30_000`) unless overridden by `solveRecaptcha(timeout)`. A result received before the call is returned once. Main-frame navigation clears the cached result.
+
+Both solvers stop waiting when the page or solver closes. Each call ignores response bodies that were still being read when a previous call finished.
+
 ## Error Handling
 
 ```javascript
@@ -239,18 +258,23 @@ import {
 } from 'recaptcha-playwright';
 ```
 
-- `RecaptchaNotFoundError`: Thrown when no unchecked reCAPTCHA frames are found on the page.
-- `RecaptchaRateLimitError`: Thrown when Google triggers a rate limit (*"Your computer or network may be sending automated queries / Try again later"*).
-- `RecaptchaSolveError`: Thrown when max attempts have been exceeded without success.
-- `RecaptchaTimeoutError`: Thrown when waiting for reCAPTCHA v3 token times out.
-- `CapSolverError`: Thrown when the CapSolver API returns an error.
+`RecaptchaError` is the base class for all exceptions defined by this library. Use `instanceof` with the most specific class first. When an underlying exception is wrapped, it is available as `error.cause`.
+
+- `RecaptchaNotFoundError` indicates that no unchecked challenge was found.
+- `RecaptchaSolveError` covers exhausted attempts, failed downloads, verification errors, audio processing failures and a closed page or solver. Its subclasses are `RecaptchaRateLimitError` and `RecaptchaTimeoutError`.
+- `RecaptchaRateLimitError` indicates that Google reported a rate limit.
+- `RecaptchaTimeoutError` indicates that a v2 or v3 operation timed out.
+- `CapSolverError` indicates a missing CapSolver API key, a failed request or an error response. It inherits from `RecaptchaError`.
 
 ---
 
 ## Running the Examples & Tests
 
+The offline tests use Node.js with native TypeScript support and a local FFmpeg installation. The test command builds the package and checks its public declarations against an ES2020 TypeScript project before running the tests.
+
 ```bash
-# Run unit tests
+# Check types, then build and run the offline tests
+pnpm typecheck
 pnpm test
 
 # Run reCAPTCHA v2 audio example

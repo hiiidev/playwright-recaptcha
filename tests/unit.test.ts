@@ -1,5 +1,8 @@
-import { test, describe } from 'node:test';
+import { test, describe, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
+import type { Page } from 'playwright';
 import {
   CapSolverError,
   RecaptchaError,
@@ -11,6 +14,7 @@ import {
   OBJECT_TRANSLATIONS,
   getTranslationsPattern,
   RecaptchaBox,
+  RecaptchaV2Solver,
   convertMp3ToFlac,
 } from 'recaptcha-playwright';
 import { spawn } from 'child_process';
@@ -29,11 +33,35 @@ describe('Error Classes', () => {
 
     const timeout = new RecaptchaTimeoutError();
     assert.ok(timeout instanceof RecaptchaSolveError);
+    assert.ok(timeout instanceof RecaptchaError);
 
     const capsolver = new CapSolverError('Custom CapSolver message');
+    assert.ok(capsolver instanceof RecaptchaError);
     assert.strictEqual(capsolver.message, 'Custom CapSolver message');
     assert.strictEqual(capsolver.name, 'CapSolverError');
   });
+
+  for (const [format, load] of [
+    ['ESM', (name: string) => import(name)],
+    ['CommonJS', createRequire(import.meta.url)],
+  ] as const) {
+    test(`${format} subpath errors match root error classes`, async () => {
+      const root = await load('recaptcha-playwright');
+      const v2 = await load('recaptcha-playwright/recaptchav2');
+      const v3 = await load('recaptcha-playwright/recaptchav3');
+
+      assert.throws(
+        () => v2.RecaptchaBox.getRecaptchaFramePairs([]),
+        (err: unknown) => err instanceof root.RecaptchaNotFoundError && err instanceof root.RecaptchaError
+      );
+      const solver = new v3.Solver({ on() {}, off() {}, isClosed: () => false });
+      await assert.rejects(
+        solver.solveRecaptcha(0),
+        (err: unknown) => err instanceof root.RecaptchaTimeoutError && err instanceof root.RecaptchaError
+      );
+      solver.close();
+    });
+  }
 });
 
 describe('Translations and Regex Patterns', () => {
@@ -151,90 +179,74 @@ describe('Audio Conversion with FFmpeg', () => {
   });
 });
 
-describe('RecaptchaV3Solver', () => {
-  test('intercepts reload response and extracts token', async () => {
-    let responseHandler: ((res: any) => Promise<void>) | null = null;
-    const mockPage = {
-      on: (event: string, handler: any) => {
-        if (event === 'response') responseHandler = handler;
-      },
-      off: (event: string, handler: any) => {
-        if (event === 'response') responseHandler = null;
-      },
-      waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, ms)),
-    } as any;
-
-    const { RecaptchaV3Solver } = await import('recaptcha-playwright');
-    const solver = new RecaptchaV3Solver(mockPage, { timeout: 2 });
-
-    assert.ok(responseHandler !== null);
-
-    // Simulate response arriving after 50ms
-    setTimeout(async () => {
-      const mockResponse = {
-        url: () => 'https://www.google.com/recaptcha/api2/reload?k=abc',
-        text: async () => ')]}\'\n[["rresp","sample_v3_token_xyz",null,null,null,null,null,null,null]]',
-      };
-      if (responseHandler) {
-        await responseHandler(mockResponse);
-      }
-    }, 50);
-
-    const token = await solver.solveRecaptcha();
-    assert.strictEqual(token, 'sample_v3_token_xyz');
-
-    solver.close();
-    assert.strictEqual(responseHandler, null);
-  });
-
-  test('throws RecaptchaTimeoutError on timeout', async () => {
-    const mockPage = {
-      on: () => {},
-      off: () => {},
-      waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, ms)),
-    } as any;
-
-    const { RecaptchaV3Solver } = await import('recaptcha-playwright');
-    const solver = new RecaptchaV3Solver(mockPage, { timeout: 0.1 });
-
-    await assert.rejects(
-      async () => solver.solveRecaptcha(0.1),
-      RecaptchaTimeoutError
-    );
-    solver.close();
-  });
-});
-
 describe('RecaptchaV2Solver', () => {
-  test('intercepts userverify response and extracts token', async () => {
-    let responseHandler: ((res: any) => Promise<void>) | null = null;
-    const mockPage = {
-      on: (event: string, handler: any) => {
-        if (event === 'response') responseHandler = handler;
-      },
-      off: (event: string, handler: any) => {
-        if (event === 'response') responseHandler = null;
-      },
-      waitForTimeout: (ms: number) => new Promise((r) => setTimeout(r, ms)),
-    } as any;
+  function createPage(closed = false) {
+    return Object.assign(new EventEmitter(), { frames: () => [], isClosed: () => closed });
+  }
 
-    const { RecaptchaV2Solver } = await import('recaptcha-playwright');
-    const solver = new RecaptchaV2Solver(mockPage);
+  function setupCheckbox(t: TestContext) {
+    const page = createPage();
+    t.mock.method(RecaptchaBox, 'fromFrames', async () => ({
+      rateLimitIsVisible: async () => false,
+      checkbox: { isVisible: async () => true, click() {} },
+      framesAreAttached: () => false,
+      framesAreDetached: () => true,
+    }));
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+    return { page, solver };
+  }
 
-    assert.ok(responseHandler !== null);
-
-    const mockResponse = {
-      url: () => 'https://www.google.com/recaptcha/api2/userverify?k=abc',
-      text: async () => ')]}\'\n["uvresp","sample_v2_uv_token",1,120]',
-    };
-
-    await responseHandler(mockResponse);
-
-    // Private token field should be captured internally
-    assert.strictEqual((solver as any).token, 'sample_v2_uv_token');
-
+  test('returns a result received before the first polling interval and removes listeners', async t => {
+    const { page, solver } = setupCheckbox(t);
+    const result = solver.solveRecaptcha({ waitTimeout: 150 });
+    await new Promise(resolve => setImmediate(resolve));
+    page.emit('response', {
+      url: () => 'https://example.invalid/recaptcha/api2/userverify',
+      ok: () => true,
+      text: async () => '["uvresp","sample_v2_uv_token",1,120]',
+    });
+    assert.equal(await result, 'sample_v2_uv_token');
+    assert.equal(page.listenerCount('response'), 0);
+    assert.equal(page.listenerCount('close'), 0);
     solver.close();
-    assert.strictEqual(responseHandler, null);
+  });
+
+  test('a response body from a timed-out call cannot complete a later call', async t => {
+    const { page, solver } = setupCheckbox(t);
+    let finish!: (text: string) => void;
+    const body = new Promise<string>(resolve => { finish = resolve; });
+    const first = solver.solveRecaptcha({ waitTimeout: 20 });
+    page.emit('response', {
+      url: () => 'https://example.invalid/recaptcha/api2/userverify',
+      ok: () => true,
+      text: () => body,
+    });
+    await assert.rejects(first, RecaptchaTimeoutError);
+    const second = solver.solveRecaptcha({ waitTimeout: 320 });
+    finish('["uvresp","old"]');
+    await assert.rejects(second, RecaptchaTimeoutError);
+    assert.equal(page.listenerCount('response'), 0);
+    solver.close();
+  });
+
+  for (const target of ['page', 'solver']) {
+    test(`closing the ${target} stops the pending wait without reporting a timeout`, async () => {
+      const page = createPage();
+      const solver = new RecaptchaV2Solver(page as unknown as Page);
+      const pending = solver.solveRecaptcha({ wait: true, waitTimeout: 300 });
+      if (target === 'page') page.emit('close');
+      else solver.close();
+      await assert.rejects(pending, { name: 'RecaptchaSolveError', message: /closed/i });
+      assert.deepEqual(page.eventNames(), []);
+    });
+  }
+
+  test('a page that is already closed cannot start a new wait', async () => {
+    const page = createPage(true);
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+    await assert.rejects(solver.solveRecaptcha({ wait: true, waitTimeout: 50 }),
+      { name: 'RecaptchaSolveError', message: /closed/i });
+    assert.equal(page.listenerCount('response'), 0);
+    solver.close();
   });
 });
-

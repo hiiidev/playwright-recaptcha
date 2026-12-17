@@ -1,0 +1,37 @@
+export declare const ELEMENT_TRANSLATIONS: {
+    readonly im_not_a_robot: readonly ["I'm not a robot", 'Я не робот', '进行人机身份验证', 'No soy un robot', 'Je ne suis pas un robot', 'Ich bin kein Roboter', 'Ik ben geen robot', 'Non sono un robot', 'Não sou um robô'];
+    readonly get_an_audio_challenge: readonly ['Get an audio challenge', 'Пройти аудиотест', '改用音频验证', 'Obtener una pista sonora', 'Générer un test audio', 'Audio-Captcha abrufen', 'Een audio-uitdaging ophalen', 'Verifica audio', 'Receber um desafio de áudio'];
+    readonly get_a_visual_challenge: readonly ['Get a visual challenge', 'Пройти визуальный тест', '改用图片验证', 'Obtener una pista visual', 'Générer un test visuel', 'Visuelles Captcha abrufen', 'Een visuele uitdaging ophalen', 'Verifica visiva', 'Receber um desafio visual'];
+    readonly get_a_new_challenge: readonly ['Get a new challenge', 'Обновить', '换一个新的验证码', 'Obtener una pista nueva', 'Générer un nouveau test', 'Neues Captcha abrufen', 'Een nieuwe uitdaging ophalen', 'Nuova verifica', 'Receber outro desafio'];
+    readonly alternatively_download_audio_as_mp3: readonly ['Alternatively, download audio as MP3', 'Скачать MP3-файл', '或者以 MP3 格式下载音频', 'También puedes descargar el audio en formato MP3', 'Ou téléchargez le fichier audio au format MP3', 'Audio als MP3 herunterladen', 'Of download het geluid als MP3-bestand', "In alternativa, scarica l'audio come MP3", 'Como alternativa, faça o download do áudio como MP3'];
+    readonly enter_what_you_hear: readonly ['Enter what you hear', 'Введите прозвучавшие слова', '请输入您听到的内容', 'Escribe lo que escuches', 'Saisissez ce que vous entendez', 'Geben Sie ein, was Sie hören', 'Geef op wat je hoort', 'Inserisci quello che senti', 'Digite o que você ouve'];
+    readonly skip: readonly ['Skip', 'Пропустить', '跳过', 'Saltar', 'Ignorer', 'Überspringen', 'Overslaan', 'Salta', 'Pular'];
+    readonly next: readonly ['Next', 'Далее', '下一个', 'Siguiente', 'Suivant', 'Weiter', 'Volgende', 'Avanti', 'Avançar'];
+    readonly verify: readonly ['Verify', 'Подтвердить', '验证', 'Verificar', 'Valider', 'Bestätigen', 'Verifiëren', 'Verifica', 'Verificar'];
+    readonly try_again_later: readonly ['Try again later', 'Повторите попытку позже', '稍后重试', 'Inténtalo de nuevo más tarde', 'Réessayez plus tard', 'Später noch einmal versuchen', 'Probeer het later opnieuw', 'Riprova più tardi', 'Tente novamente mais tarde'];
+    readonly multiple_correct_solutions_required: readonly ['Multiple correct solutions required - please solve more', 'Вы должны выполнить несколько заданий', '需要提供多个正确答案 - 请回答更多问题', 'Debes resolver más captchas', "Veuillez effectuer d'autres tests (vous devez fournir plusieurs solutions correctes)", 'Es sind mehrere richtige Lösungen erforderlich. Bitte weitere Aufgaben lösen', 'Er zijn meerdere juiste oplossingen vereist - geef meer oplossingen op', 'È necessario fornire più soluzioni corrette. Risolvi altri captcha', 'São necessárias várias soluções corretas. Solucione mais'];
+    readonly press_play_to_listen: readonly ['Press PLAY to listen', 'Чтобы прослушать, нажмите "Воспроизвести"', '按“播放”可听语音内容', 'Pulsa REPRODUCIR para escuchar el audio', 'Appuyez sur LECTURE pour écouter', 'Wählen Sie WIEDERGABE aus, um die Wiedergabe zu starten', 'Druk op AFSPELEN om te luisteren', 'Premi RIPRODUCI per ascoltare', 'Pressione REPRODUZIR para ouvir'];
+    readonly please_try_again: readonly ['Please try again', 'Повторите попытку', '请重试', 'Inténtalo de nuevo', 'Veuillez réessayer', 'Versuche es bitte erneut', 'Probeer het opnieuw', 'Riprova', 'Tente novamente'];
+    readonly please_also_check_the_new_images: readonly ['Please also check the new images', 'Просмотрите также новые изображение', '另外，您还需查看新显示的图片', 'Comprueba también las imágenes nuevas', 'Veuillez également vérifier les nouvelles images', 'Sehen Sie sich auch die neuen Bilder an', 'Controleer ook de nieuwe afbeeldingen', 'Controlla anche le nuove immagini', 'Verifique também as novas imagens'];
+    readonly please_select_all_matching_images: readonly ['Please select all matching images', 'Выберите все совпадающие изображения', '请选择所有相符的图片', 'Selecciona todas las imágenes que coincidan', 'Veuillez sélectionner toutes les images correspondantes', 'Wählen Sie alle passenden Bilder aus', 'Selecteer alle overeenkomende afbeeldingen', 'Seleziona tutte le immagini corrispondenti', 'Selecione todas as imagens correspondentes'];
+};
+export declare const OBJECT_TRANSLATIONS: {
+    readonly taxis: readonly ['taxis', 'такси', '出租车', 'Taxis', "taxi's", 'taxi', 'táxis'];
+    readonly bus: readonly ['bus', 'buses', 'автобус', 'автобусы', '公交车', 'autobuses', 'autobús', 'Bus', 'Bussen', 'bussen', 'autobus', 'ônibus'];
+    readonly motorcycles: readonly ['motorcycles', 'мотоциклы', '摩托车', 'motocicletas', 'motos', 'Motorrädern', 'motorfietsen', 'motoren', 'motocicli'];
+    readonly tractors: readonly ['tractors', 'трактора', '拖拉机', 'tractores', 'tracteurs', 'Traktoren', 'tractoren', 'trattori', 'tratores'];
+    readonly chimneys: readonly ['chimneys', 'дымовые трубы', '烟囱', 'chimeneas', 'cheminées', 'Schornsteinen', 'schoorstenen', 'camini', 'chaminés'];
+    readonly crosswalks: readonly ['crosswalks', 'пешеходные переходы', '人行横道', '过街人行道', 'pasos de peatones', 'passages pour piétons', 'Fußgängerüberwegen', 'oversteekplaatsen', 'zebrapaden', 'strisce pedonali', 'faixas de pedestres', 'faixas de pedestre'];
+    readonly traffic_lights: readonly ['traffic lights', 'светофоры', '红绿灯', 'semáforos', 'feux de circulation', 'Ampeln', 'verkeerslichten', 'semafori'];
+    readonly bicycles: readonly ['bicycles', 'велосипеды', '自行车', 'bicicletas', 'vélos', 'Fahrrädern', 'fietsen', 'biciclette'];
+    readonly parking_meters: readonly ['parking meters', 'парковочные автоматы', '停车计时器', 'parquímetros', 'parcmètres', 'Parkometern', 'parkeermeters', 'parchimetri'];
+    readonly cars: readonly ['cars', 'автомобили', '小轿车', 'coches', 'voitures', 'Pkws', "auto's", 'auto', 'carros'];
+    readonly bridges: readonly ['bridges', 'мостами', '桥', 'puentes', 'ponts', 'Brücken', 'bruggen', 'ponti', 'pontes'];
+    readonly boats: readonly ['boats', 'лодки', '船', 'barcos', 'bateaux', 'Boote', 'boten', 'barche'];
+    readonly palm_trees: readonly ['palm trees', 'пальмы', '棕榈树', 'palmeras', 'palmiers', 'Palmen', 'palmbomen', 'palme', 'palmeiras'];
+    readonly mountains_or_hills: readonly ['mountains or hills', 'mountain', 'горы или холмы', 'montañas o colinas', 'montagnes ou collines', 'Berge oder Hügel', 'bergen of heuvels', 'montagne o colline', 'montanhas ou colinas'];
+    readonly fire_hydrant: readonly ['a fire hydrant', 'fire hydrants', 'гидрантами', 'пожарные гидранты', '消防栓', 'bocas de incendios', 'una boca de incendios', "borne d'incendie", "bouches d'incendie", 'Hydranten', 'Feuerhydranten', 'een brandkraan', 'brandkranen', 'idrante', 'idranti', 'um hidrante', 'hidrantes'];
+    readonly stairs: readonly ['stairs', 'лестницы', '楼梯', 'escaleras', 'escaliers', 'Treppen(stufen)', 'trappen', 'scale', 'escadas'];
+};
+export declare const ORIGINAL_LANGUAGE_AUDIO: readonly ['de', 'es', 'fr', 'it', 'nl', 'pt'];
+export declare function getTranslationsPattern(translations: readonly string[]): RegExp;

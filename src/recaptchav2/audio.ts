@@ -1,15 +1,15 @@
 import { spawn } from 'child_process';
+import { RecaptchaSolveError } from '../errors.js';
 
 export type AudioTranscriber = (audioBuffer: Buffer, language: string) => Promise<string | null>;
-
-const DEFAULT_GOOGLE_KEY = 'AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw';
 
 /**
  * Transcode an MP3 buffer into 16kHz mono FLAC using ffmpeg.
  */
 export async function convertMp3ToFlac(
   mp3Buffer: Buffer,
-  ffmpegPath: string = 'ffmpeg'
+  ffmpegPath: string = 'ffmpeg',
+  signal?: AbortSignal
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const proc = spawn(ffmpegPath, [
@@ -19,7 +19,7 @@ export async function convertMp3ToFlac(
       '-ac', '1',
       '-f', 'flac',
       'pipe:1'
-    ]);
+    ], { signal });
 
     const chunks: Buffer[] = [];
     const errors: Buffer[] = [];
@@ -41,12 +41,9 @@ export async function convertMp3ToFlac(
       }
     });
 
-    proc.on('error', (err) => {
-      reject(err);
-    });
-
-    proc.stdin.write(mp3Buffer);
-    proc.stdin.end();
+    proc.on('error', reject);
+    proc.stdin.on('error', reject);
+    proc.stdin.end(mp3Buffer);
   });
 }
 
@@ -56,44 +53,52 @@ export async function convertMp3ToFlac(
 export async function transcribeWithGoogle(
   flacBuffer: Buffer,
   language: string = 'en-US',
-  apiKey: string = DEFAULT_GOOGLE_KEY
+  apiKey = process.env.GOOGLE_SPEECH_API_KEY,
+  signal?: AbortSignal
 ): Promise<string | null> {
+  if (!apiKey) {
+    throw new RecaptchaSolveError('Provide a Google Speech API key or set GOOGLE_SPEECH_API_KEY.');
+  }
+
   const url = `https://www.google.com/speech-api/v2/recognize?client=chromium&lang=${encodeURIComponent(
     language
-  )}&key=${apiKey}&pFilter=0`;
+  )}&key=${encodeURIComponent(apiKey)}&pFilter=0`;
 
   const res = await fetch(url, {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'audio/x-flac; rate=16000',
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     },
-    body: flacBuffer,
+    body: new Uint8Array(flacBuffer),
   });
 
-  if (!res.ok && res.status !== 200) {
-    return null;
+  if (!res.ok) {
+    throw new RecaptchaSolveError(`Google Speech API returned HTTP ${res.status}.`);
   }
 
-  const responseText = await res.text();
-
-  for (const line of responseText.split('\n')) {
-    if (!line.trim()) continue;
+  const invalidResponse = 'Google Speech API returned an invalid response.';
+  const responseText = (await res.text()).trim();
+  for (const line of responseText.split(/\n\s*/)) {
+    let data;
     try {
-      const data = JSON.parse(line);
-      if (Array.isArray(data.result) && data.result.length > 0) {
-        const alternatives = data.result[0].alternative;
-        if (Array.isArray(alternatives) && alternatives.length > 0) {
-          const transcript = alternatives[0].transcript;
-          if (typeof transcript === 'string' && transcript.length > 0) {
-            return transcript;
-          }
-        }
-      }
-    } catch {
-      // Streamed or uncompleted JSON lines can be ignored
+      data = JSON.parse(line);
+    } catch (cause) {
+      throw new RecaptchaSolveError(invalidResponse, { cause });
     }
+
+    if (!Array.isArray(data?.result)) throw new RecaptchaSolveError(invalidResponse);
+    if (data.result.length === 0) continue;
+
+    const alternatives = data.result[0]?.alternative;
+    if (!Array.isArray(alternatives)) throw new RecaptchaSolveError(invalidResponse);
+    if (alternatives.length === 0) continue;
+
+    const transcript = alternatives[0]?.transcript;
+    if (typeof transcript !== 'string') throw new RecaptchaSolveError(invalidResponse);
+    if (transcript) return transcript;
   }
 
   return null;

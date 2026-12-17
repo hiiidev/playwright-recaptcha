@@ -3,15 +3,17 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
+    "types": ["node"],
+    "paths": {
+      "recaptcha-playwright": ["./src/index.ts"],
+      "recaptcha-playwright/*": ["./src/*/index.ts"]
+    },
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "outDir": "./dist"
+    "noEmit": true
   },
-  "include": ["src/**/*", "tests/**/*", "examples/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src/**/*", "tests/**/*", "examples/**/*", "tsup.config.ts"],
+  "exclude": ["node_modules", "dist", "tests/packaging.test.ts"]
 }

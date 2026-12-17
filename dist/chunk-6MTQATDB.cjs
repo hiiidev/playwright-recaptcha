@@ -1,14 +1,12 @@
-import {
-  CapSolverError,
-  RecaptchaNotFoundError,
-  RecaptchaRateLimitError,
-  RecaptchaSolveError,
-  __export
-} from "./chunk-6TLOWLVF.js";
+'use strict';
+
+var chunkR5ZZQED2_cjs = require('./chunk-R5ZZQED2.cjs');
+var promises = require('timers/promises');
+var child_process = require('child_process');
 
 // src/recaptchav2/index.ts
 var recaptchav2_exports = {};
-__export(recaptchav2_exports, {
+chunkR5ZZQED2_cjs.__export(recaptchav2_exports, {
   AsyncSolver: () => RecaptchaV2Solver,
   ELEMENT_TRANSLATIONS: () => ELEMENT_TRANSLATIONS,
   OBJECT_TRANSLATIONS: () => OBJECT_TRANSLATIONS,
@@ -396,7 +394,7 @@ var RecaptchaBox = class _RecaptchaBox {
       }
     }
     if (framePairs.length === 0) {
-      throw new RecaptchaNotFoundError();
+      throw new chunkR5ZZQED2_cjs.RecaptchaNotFoundError();
     }
     return framePairs;
   }
@@ -434,7 +432,7 @@ var RecaptchaBox = class _RecaptchaBox {
         }
       }
     }
-    throw new RecaptchaNotFoundError("No unchecked reCAPTCHA boxes were found.");
+    throw new chunkR5ZZQED2_cjs.RecaptchaNotFoundError("No unchecked reCAPTCHA boxes were found.");
   }
   get checkbox() {
     return this.anchorFrame.getByRole("checkbox", {
@@ -540,13 +538,9 @@ var RecaptchaBox = class _RecaptchaBox {
     return this.checkbox.isChecked().catch(() => false);
   }
 };
-
-// src/recaptchav2/audio.ts
-import { spawn } from "child_process";
-var DEFAULT_GOOGLE_KEY = "AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw";
-async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg") {
+async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg", signal) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, [
+    const proc = child_process.spawn(ffmpegPath, [
       "-y",
       "-i",
       "pipe:0",
@@ -557,7 +551,7 @@ async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg") {
       "-f",
       "flac",
       "pipe:1"
-    ]);
+    ], { signal });
     const chunks = [];
     const errors = [];
     proc.stdout.on("data", (data) => {
@@ -574,44 +568,47 @@ async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg") {
         reject(new Error(`FFmpeg exited with code ${code}: ${errMsg}`));
       }
     });
-    proc.on("error", (err) => {
-      reject(err);
-    });
-    proc.stdin.write(mp3Buffer);
-    proc.stdin.end();
+    proc.on("error", reject);
+    proc.stdin.on("error", reject);
+    proc.stdin.end(mp3Buffer);
   });
 }
-async function transcribeWithGoogle(flacBuffer, language = "en-US", apiKey = DEFAULT_GOOGLE_KEY) {
+async function transcribeWithGoogle(flacBuffer, language = "en-US", apiKey = process.env.GOOGLE_SPEECH_API_KEY, signal) {
+  if (!apiKey) {
+    throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Provide a Google Speech API key or set GOOGLE_SPEECH_API_KEY.");
+  }
   const url = `https://www.google.com/speech-api/v2/recognize?client=chromium&lang=${encodeURIComponent(
     language
-  )}&key=${apiKey}&pFilter=0`;
+  )}&key=${encodeURIComponent(apiKey)}&pFilter=0`;
   const res = await fetch(url, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "audio/x-flac; rate=16000",
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     },
-    body: flacBuffer
+    body: new Uint8Array(flacBuffer)
   });
-  if (!res.ok && res.status !== 200) {
-    return null;
+  if (!res.ok) {
+    throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Google Speech API returned HTTP ${res.status}.`);
   }
-  const responseText = await res.text();
-  for (const line of responseText.split("\n")) {
-    if (!line.trim()) continue;
+  const invalidResponse = "Google Speech API returned an invalid response.";
+  const responseText = (await res.text()).trim();
+  for (const line of responseText.split(/\n\s*/)) {
+    let data;
     try {
-      const data = JSON.parse(line);
-      if (Array.isArray(data.result) && data.result.length > 0) {
-        const alternatives = data.result[0].alternative;
-        if (Array.isArray(alternatives) && alternatives.length > 0) {
-          const transcript = alternatives[0].transcript;
-          if (typeof transcript === "string" && transcript.length > 0) {
-            return transcript;
-          }
-        }
-      }
-    } catch {
+      data = JSON.parse(line);
+    } catch (cause) {
+      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(invalidResponse, { cause });
     }
+    if (!Array.isArray(data?.result)) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(invalidResponse);
+    if (data.result.length === 0) continue;
+    const alternatives = data.result[0]?.alternative;
+    if (!Array.isArray(alternatives)) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(invalidResponse);
+    if (alternatives.length === 0) continue;
+    const transcript = alternatives[0]?.transcript;
+    if (typeof transcript !== "string") throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(invalidResponse);
+    if (transcript) return transcript;
   }
   return null;
 }
@@ -639,46 +636,26 @@ var RecaptchaV2Solver = class {
   page;
   attempts;
   capsolverApiKey;
+  googleSpeechApiKey;
   ffmpegPath;
   customTranscriber;
-  humanTyping;
-  typingDelay;
-  token = null;
-  payloadResponse = null;
+  closed = false;
+  cancel;
   constructor(page, options = {}) {
     this.page = page;
     this.attempts = options.attempts ?? 5;
     this.capsolverApiKey = options.capsolverApiKey ?? process.env.CAPSOLVER_API_KEY;
+    this.googleSpeechApiKey = options.googleSpeechApiKey;
     this.ffmpegPath = options.ffmpegPath ?? "ffmpeg";
     this.customTranscriber = options.transcribeAudio;
-    this.humanTyping = options.humanTyping ?? true;
-    this.typingDelay = options.typingDelay ?? [60, 160];
-    this.page.on("response", this.handleResponse);
   }
   close() {
-    try {
-      this.page.off("response", this.handleResponse);
-    } catch {
-    }
+    this.closed = true;
+    this.cancel?.();
   }
-  [Symbol.asyncDispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
-  handleResponse = async (response) => {
-    const url = response.url();
-    if (/\/recaptcha\/(api2|enterprise)\/payload/.test(url) && this.payloadResponse === null) {
-      this.payloadResponse = response;
-    } else if (/\/recaptcha\/(api2|enterprise)\/userverify/.test(url)) {
-      try {
-        const text = await response.text();
-        const tokenMatch = /"uvresp","(.*?)"/.exec(text);
-        if (tokenMatch && tokenMatch[1]) {
-          this.token = tokenMatch[1];
-        }
-      } catch {
-      }
-    }
-  };
   async getTaskObject(recaptchaBox) {
     const taskTexts = await recaptchaBox.bframeFrame.locator("div").allInnerTexts();
     if (taskTexts.length === 0) return null;
@@ -692,8 +669,10 @@ var RecaptchaV2Solver = class {
     }
     return null;
   }
-  async getCapsolverResponse(recaptchaBox, imageData) {
-    const imageBase64 = imageData.toString("base64");
+  async getCapsolverResponse(recaptchaBox, image, ctx) {
+    if (!image.ok()) {
+      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Image download returned HTTP ${image.status()}.`);
+    }
     const taskObject = await this.getTaskObject(recaptchaBox);
     if (taskObject === null) {
       return null;
@@ -702,25 +681,33 @@ var RecaptchaV2Solver = class {
       clientKey: this.capsolverApiKey,
       task: {
         type: "ReCaptchaV2Classification",
-        image: imageBase64,
+        image: (await image.body()).toString("base64"),
         question: taskObject
       }
     };
-    const response = await this.page.request.post("https://api.capsolver.com/createTask", {
-      data: payload
-    });
-    let responseJson;
     try {
-      responseJson = await response.json();
-    } catch {
-      throw new CapSolverError();
+      const response = await this.page.request.post("https://api.capsolver.com/createTask", {
+        data: payload,
+        ...ctx.actionOptions()
+      });
+      if (!response.ok()) {
+        throw new chunkR5ZZQED2_cjs.CapSolverError(`CapSolver returned HTTP ${response.status()}.`);
+      }
+      const data = await response.json();
+      if (data?.errorId !== 0) {
+        throw new chunkR5ZZQED2_cjs.CapSolverError(data?.errorDescription);
+      }
+      const { objects, hasObject } = data.solution ?? {};
+      if (objects === void 0 && hasObject === void 0 || objects !== void 0 && (!Array.isArray(objects) || !objects.every((index) => Number.isInteger(index) && index >= 0)) || hasObject !== void 0 && typeof hasObject !== "boolean") {
+        throw new chunkR5ZZQED2_cjs.CapSolverError("CapSolver returned an invalid solution.");
+      }
+      return { objects, hasObject };
+    } catch (cause) {
+      if (cause instanceof chunkR5ZZQED2_cjs.RecaptchaError) throw cause;
+      throw new chunkR5ZZQED2_cjs.CapSolverError("CapSolver request failed.", { cause });
     }
-    if (responseJson.errorId !== 0) {
-      throw new CapSolverError(responseJson.errorDescription);
-    }
-    return responseJson;
   }
-  async solveTiles(recaptchaBox, indexes) {
+  async solveTiles(recaptchaBox, indexes, ctx) {
     const changingTiles = /* @__PURE__ */ new Map();
     const styleScript = `(element) => {
       element.style = "";
@@ -728,304 +715,324 @@ var RecaptchaV2Solver = class {
     }`;
     for (const index of indexes) {
       const tile = recaptchaBox.tileSelector.nth(index);
-      await tile.click();
-      const className = await tile.getAttribute("class");
+      await tile.click(ctx.actionOptions());
+      const className = await tile.getAttribute("class", ctx.actionOptions());
       if (!className || !className.includes("rc-imageselect-dynamic-selected")) {
         continue;
       }
-      const src = await tile.locator("img").getAttribute("src");
+      const src = await tile.locator("img").getAttribute("src", ctx.actionOptions());
       if (src) {
         changingTiles.set(index, src);
         await tile.evaluate(styleScript);
       }
     }
-    const startTime = Date.now();
-    while (changingTiles.size > 0 && Date.now() - startTime < 6e4) {
+    while (changingTiles.size > 0) {
       for (const [index, oldUrl] of Array.from(changingTiles.entries())) {
         const tile = recaptchaBox.tileSelector.nth(index);
-        const imageUrl = await tile.locator("img").getAttribute("src");
+        const imageUrl = await tile.locator("img").getAttribute("src", ctx.actionOptions());
         if (oldUrl === imageUrl || !imageUrl) {
           continue;
         }
         changingTiles.set(index, imageUrl);
-        const response = await this.page.request.get(imageUrl);
-        const body = await response.body();
-        const capsolverResponse = await this.getCapsolverResponse(recaptchaBox, body);
-        if (!capsolverResponse || !capsolverResponse.solution?.hasObject) {
+        const response = await this.page.request.get(imageUrl, ctx.actionOptions());
+        const solution = await this.getCapsolverResponse(recaptchaBox, response, ctx);
+        if (!solution?.hasObject) {
           changingTiles.delete(index);
           continue;
         }
-        await tile.click();
+        await tile.click(ctx.actionOptions());
         await tile.evaluate(styleScript);
       }
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
   }
-  async transcribeAudio(audioUrl, language = "en-US") {
-    const response = await this.page.request.get(audioUrl);
-    const mp3Buffer = await response.body();
-    if (this.customTranscriber) {
-      return this.customTranscriber(mp3Buffer, language);
-    }
+  async transcribeAudio(audioUrl, language, ctx) {
     try {
-      const flacBuffer = await convertMp3ToFlac(mp3Buffer, this.ffmpegPath);
-      return await transcribeWithGoogle(flacBuffer, language);
-    } catch {
-      return null;
+      const response = await this.page.request.get(audioUrl, ctx.actionOptions());
+      if (!response.ok()) {
+        throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Audio download returned HTTP ${response.status()}.`);
+      }
+      const mp3Buffer = await response.body();
+      ctx.signal.throwIfAborted();
+      if (this.customTranscriber) {
+        return await this.customTranscriber(mp3Buffer, language);
+      }
+      const flacBuffer = await convertMp3ToFlac(mp3Buffer, this.ffmpegPath, ctx.signal);
+      return await transcribeWithGoogle(flacBuffer, language, this.googleSpeechApiKey, ctx.signal);
+    } catch (cause) {
+      if (cause instanceof chunkR5ZZQED2_cjs.RecaptchaError) throw cause;
+      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Audio transcription failed.", { cause });
     }
   }
-  async clickCheckbox(recaptchaBox) {
-    await recaptchaBox.checkbox.click();
-    while (recaptchaBox.framesAreAttached() && this.token === null) {
+  async clickCheckbox(recaptchaBox, ctx) {
+    await recaptchaBox.checkbox.click(ctx.actionOptions());
+    while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
-        throw new RecaptchaRateLimitError();
+        throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
       }
       if (await recaptchaBox.anyChallengeIsVisible()) {
         return;
       }
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
   }
-  async getAudioUrl(recaptchaBox) {
+  async getAudioUrl(recaptchaBox, ctx) {
     while (true) {
       if (await recaptchaBox.rateLimitIsVisible()) {
-        throw new RecaptchaRateLimitError();
+        throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
       }
       if (await recaptchaBox.audioChallengeIsVisible()) {
-        const href = await recaptchaBox.audioDownloadButton.getAttribute("href");
+        const href = await recaptchaBox.audioDownloadButton.getAttribute("href", ctx.actionOptions());
         if (href) {
           return href;
         }
       }
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
   }
-  async submitAudioText(recaptchaBox, text) {
-    if (this.humanTyping) {
-      await recaptchaBox.audioChallengeTextbox.click();
-      await this.page.waitForTimeout(Math.floor(Math.random() * 200) + 150);
-      const [minDelay, maxDelay] = this.typingDelay;
-      for (const char of text) {
-        if (typeof recaptchaBox.audioChallengeTextbox.pressSequentially === "function") {
-          await recaptchaBox.audioChallengeTextbox.pressSequentially(char);
-        } else {
-          await recaptchaBox.audioChallengeTextbox.type(char);
-        }
-        const delay = Math.floor(Math.random() * (maxDelay - minDelay)) + minDelay;
-        await this.page.waitForTimeout(delay);
-      }
-      await this.page.waitForTimeout(Math.floor(Math.random() * 300) + 200);
-    } else {
-      await recaptchaBox.audioChallengeTextbox.fill(text);
-    }
+  async submitAudioText(recaptchaBox, text, ctx) {
+    const textbox = recaptchaBox.audioChallengeTextbox;
+    await textbox.clear(ctx.actionOptions());
+    await textbox.pressSequentially(text, ctx.actionOptions());
     const [userverifyResp] = await Promise.all([
-      this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/userverify/),
-      recaptchaBox.verifyButton.click()
+      this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/userverify/, ctx.actionOptions()),
+      recaptchaBox.verifyButton.click(ctx.actionOptions())
     ]);
-    await userverifyResp.finished();
+    const failure = await userverifyResp.finished();
+    if (failure) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Verification response failed.", { cause: failure });
     while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
-        throw new RecaptchaRateLimitError();
+        throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
       }
       if (!await recaptchaBox.audioChallengeIsVisible() || await recaptchaBox.solveFailureIsVisible() || await recaptchaBox.challengeIsSolved()) {
         return;
       }
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
   }
-  async submitTileAnswers(recaptchaBox) {
-    await recaptchaBox.verifyButton.click();
+  async submitTileAnswers(recaptchaBox, ctx) {
+    await recaptchaBox.verifyButton.click(ctx.actionOptions());
     while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
-        throw new RecaptchaRateLimitError();
+        throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
       }
       if (await recaptchaBox.challengeIsSolved() || await recaptchaBox.tryAgainIsVisible()) {
-        return;
+        return "done";
       }
       if (await recaptchaBox.checkNewImagesIsVisible() || await recaptchaBox.selectAllMatchingIsVisible()) {
-        await Promise.all([
-          this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/payload/),
-          recaptchaBox.newChallengeButton.click()
-        ]);
-        return;
+        return "reload";
       }
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
+    return "done";
   }
-  async solveImageChallenge(recaptchaBox) {
+  async solveImageChallenge(recaptchaBox, ctx) {
     while (recaptchaBox.framesAreAttached()) {
-      if (!this.payloadResponse) {
+      if (!ctx.payloadResponse) {
         const image = recaptchaBox.imageChallenge.locator("img").first();
-        const imageUrl = await image.getAttribute("src");
+        const imageUrl = await image.getAttribute("src", ctx.actionOptions());
         if (imageUrl) {
-          this.payloadResponse = await this.page.request.get(imageUrl);
+          ctx.payloadResponse = await this.page.request.get(imageUrl, ctx.actionOptions());
         }
       }
-      if (!this.payloadResponse) {
-        await this.page.waitForTimeout(250);
+      if (!ctx.payloadResponse) {
+        await ctx.pause();
         continue;
       }
-      const capsolverResponse = await this.getCapsolverResponse(
-        recaptchaBox,
-        await this.payloadResponse.body()
-      );
-      if (!capsolverResponse || !capsolverResponse.solution?.objects?.length) {
-        this.payloadResponse = null;
+      const solution = await this.getCapsolverResponse(recaptchaBox, ctx.payloadResponse, ctx);
+      if (!solution?.objects?.length) {
+        ctx.payloadResponse = null;
+        ctx.retry();
         await Promise.all([
-          this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/),
-          recaptchaBox.newChallengeButton.click()
+          this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/, ctx.actionOptions()),
+          recaptchaBox.newChallengeButton.click(ctx.actionOptions())
         ]);
-        while (this.payloadResponse === null) {
+        while (ctx.payloadResponse === null) {
           if (await recaptchaBox.rateLimitIsVisible()) {
-            throw new RecaptchaRateLimitError();
+            throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
           }
-          await this.page.waitForTimeout(250);
+          await ctx.pause();
         }
         continue;
       }
-      await this.solveTiles(recaptchaBox, capsolverResponse.solution.objects);
-      this.payloadResponse = null;
-      const button = recaptchaBox.skipButton.or(recaptchaBox.nextButton);
+      await this.solveTiles(recaptchaBox, solution.objects, ctx);
+      ctx.payloadResponse = null;
+      let button = recaptchaBox.skipButton.or(recaptchaBox.nextButton);
       if (await button.isHidden()) {
-        await this.submitTileAnswers(recaptchaBox);
-        return;
+        const result = await this.submitTileAnswers(recaptchaBox, ctx);
+        if (result === "done") return;
+        button = recaptchaBox.newChallengeButton;
       }
+      ctx.retry();
       await Promise.all([
-        this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/payload/),
-        button.click()
+        this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/payload/, ctx.actionOptions()),
+        button.click(ctx.actionOptions())
       ]);
     }
   }
-  async solveAudioChallenge(recaptchaBox) {
+  async solveAudioChallenge(recaptchaBox, ctx) {
     const parsedUrl = new URL(recaptchaBox.anchorFrame.url());
     let language = parsedUrl.searchParams.get("hl") || "en-US";
     if (!ORIGINAL_LANGUAGE_AUDIO.includes(language)) {
       language = "en-US";
     }
-    let text = null;
     while (true) {
-      const url = await this.getAudioUrl(recaptchaBox);
-      text = await this.transcribeAudio(url, language);
+      const url = await this.getAudioUrl(recaptchaBox, ctx);
+      const text = await this.transcribeAudio(url, language, ctx);
       if (text !== null) {
-        break;
+        return this.submitAudioText(recaptchaBox, text, ctx);
       }
+      ctx.retry();
       await Promise.all([
-        this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/),
-        recaptchaBox.newChallengeButton.click()
+        this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/, ctx.actionOptions()),
+        recaptchaBox.newChallengeButton.click(ctx.actionOptions())
       ]);
-      while (url === await this.getAudioUrl(recaptchaBox)) {
-        await this.page.waitForTimeout(250);
+      while (url === await this.getAudioUrl(recaptchaBox, ctx)) {
+        await ctx.pause();
       }
     }
-    await this.submitAudioText(recaptchaBox, text);
   }
   async recaptchaIsVisible() {
     try {
       await RecaptchaBox.fromFrames(this.page.frames());
       return true;
     } catch (err) {
-      if (err instanceof RecaptchaNotFoundError) {
+      if (err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError) {
         return false;
       }
       throw err;
     }
   }
   async solveRecaptcha(options = {}) {
-    const imageChallenge = options.imageChallenge ?? false;
+    if (this.closed || this.page.isClosed()) {
+      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed.");
+    }
+    const timeout = options.waitTimeout ?? 3e4;
     let attempts = options.attempts ?? this.attempts;
-    const wait = options.wait ?? false;
-    const rawTimeout = options.waitTimeout ?? 30;
-    const waitTimeoutMs = rawTimeout <= 1e3 ? rawTimeout * 1e3 : rawTimeout;
-    if (imageChallenge && !this.capsolverApiKey) {
-      throw new CapSolverError(
+    if (options.imageChallenge && !this.capsolverApiKey) {
+      throw new chunkR5ZZQED2_cjs.CapSolverError(
         "You must provide a CapSolver API key to solve image challenges."
       );
     }
-    this.token = null;
-    let recaptchaBox;
-    if (wait) {
-      const startTime = Date.now();
-      while (true) {
-        try {
-          recaptchaBox = await RecaptchaBox.fromFrames(this.page.frames());
-          break;
-        } catch (err) {
-          if (err instanceof RecaptchaNotFoundError) {
-            if (Date.now() - startTime >= waitTimeoutMs) {
-              throw err;
-            }
-            await this.page.waitForTimeout(250);
-            continue;
-          }
-          throw err;
-        }
+    if (!Number.isInteger(attempts) || attempts < 1) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError();
+    if (!Number.isFinite(timeout) || timeout <= 0) throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
+    const deadline = Date.now() + timeout;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const ctx = {
+      signal,
+      payloadResponse: null,
+      actionOptions() {
+        signal.throwIfAborted();
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
+        return { timeout: remaining, signal };
+      },
+      pause: (ms = 250) => promises.setTimeout(ms, void 0, { signal }),
+      retry() {
+        if (--attempts === 0) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError();
       }
-    } else {
-      recaptchaBox = await RecaptchaBox.fromFrames(this.page.frames());
+    };
+    const result = new Promise((resolve, reject) => {
+      const onResponse = async (response) => {
+        const url = response.url();
+        if (/\/recaptcha\/(api2|enterprise)\/payload/.test(url)) {
+          ctx.payloadResponse ??= response;
+          return;
+        }
+        if (!/\/recaptcha\/(api2|enterprise)\/userverify/.test(url)) return;
+        if (!response.ok()) {
+          reject(new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Verification returned HTTP ${response.status()}.`));
+          return;
+        }
+        try {
+          const text = await response.text();
+          const token = /"uvresp","(.*?)"/.exec(text)?.[1];
+          if (token) resolve(token);
+        } catch (cause) {
+          reject(new chunkR5ZZQED2_cjs.RecaptchaSolveError("Verification response failed.", { cause }));
+        }
+      };
+      const onClose = () => reject(new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed."));
+      const timer = setTimeout(() => reject(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError()), timeout);
+      this.cancel = onClose;
+      this.page.on("response", onResponse);
+      this.page.on("close", onClose);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        this.page.off("response", onResponse);
+        this.page.off("close", onClose);
+        this.cancel = void 0;
+      }, { once: true });
+      this.solve(options, ctx).catch(reject);
+    });
+    try {
+      return await result;
+    } catch (cause) {
+      const error = cause instanceof chunkR5ZZQED2_cjs.RecaptchaError ? cause.cause : cause;
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError(void 0, { cause: error });
+      }
+      throw cause;
+    } finally {
+      controller.abort();
+    }
+  }
+  async solve({ wait, imageChallenge }, ctx) {
+    let recaptchaBox;
+    while (true) {
+      try {
+        recaptchaBox = await RecaptchaBox.fromFrames(this.page.frames());
+        break;
+      } catch (err) {
+        if (!wait || !(err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError)) throw err;
+        await ctx.pause();
+      }
     }
     if (await recaptchaBox.rateLimitIsVisible()) {
-      throw new RecaptchaRateLimitError();
+      throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
     }
     if (await recaptchaBox.checkbox.isVisible()) {
       const clickTimestamp = Date.now();
-      await this.clickCheckbox(recaptchaBox);
-      if (this.token !== null) {
-        return this.token;
-      }
+      await this.clickCheckbox(recaptchaBox, ctx);
       if (recaptchaBox.framesAreDetached() || !await recaptchaBox.anyChallengeIsVisible() || await recaptchaBox.challengeIsSolved()) {
-        while (this.token === null) {
-          await this.page.waitForTimeout(250);
-        }
-        return this.token;
+        return;
       }
       const elapsed = Date.now() - clickTimestamp;
       const timeToWait = Math.max(1e3 - elapsed, 0);
       if (timeToWait > 0) {
-        await this.page.waitForTimeout(timeToWait);
+        await ctx.pause(timeToWait);
       }
     }
     while (!await recaptchaBox.anyChallengeIsVisible()) {
-      await this.page.waitForTimeout(250);
+      await ctx.pause();
     }
     if (imageChallenge && await recaptchaBox.imageChallengeButton.isVisible()) {
-      await recaptchaBox.imageChallengeButton.click();
+      await recaptchaBox.imageChallengeButton.click(ctx.actionOptions());
     } else if (!imageChallenge && await recaptchaBox.audioChallengeButton.isVisible()) {
-      await recaptchaBox.audioChallengeButton.click();
+      await recaptchaBox.audioChallengeButton.click(ctx.actionOptions());
     }
-    if (imageChallenge) {
-      const image = recaptchaBox.imageChallenge.locator("img").first();
-      const imageUrl = await image.getAttribute("src");
-      if (imageUrl) {
-        this.payloadResponse = await this.page.request.get(imageUrl);
-      }
-    }
-    while (attempts > 0) {
-      this.token = null;
+    while (true) {
       if (imageChallenge) {
-        await this.solveImageChallenge(recaptchaBox);
+        await this.solveImageChallenge(recaptchaBox, ctx);
       } else {
-        await this.solveAudioChallenge(recaptchaBox);
+        await this.solveAudioChallenge(recaptchaBox, ctx);
       }
       if (recaptchaBox.framesAreDetached() || !await recaptchaBox.anyChallengeIsVisible() || await recaptchaBox.challengeIsSolved()) {
-        while (this.token === null) {
-          await this.page.waitForTimeout(250);
-        }
-        return this.token;
+        return;
       }
-      attempts -= 1;
+      ctx.retry();
     }
-    throw new RecaptchaSolveError();
   }
 };
+Object.defineProperty(module.exports, 'default', { value: module.exports });
 
-export {
-  ELEMENT_TRANSLATIONS,
-  OBJECT_TRANSLATIONS,
-  ORIGINAL_LANGUAGE_AUDIO,
-  getTranslationsPattern,
-  RecaptchaBox,
-  convertMp3ToFlac,
-  transcribeWithGoogle,
-  RecaptchaV2Solver,
-  recaptchav2_exports
-};
+exports.ELEMENT_TRANSLATIONS = ELEMENT_TRANSLATIONS;
+exports.OBJECT_TRANSLATIONS = OBJECT_TRANSLATIONS;
+exports.ORIGINAL_LANGUAGE_AUDIO = ORIGINAL_LANGUAGE_AUDIO;
+exports.RecaptchaBox = RecaptchaBox;
+exports.RecaptchaV2Solver = RecaptchaV2Solver;
+exports.convertMp3ToFlac = convertMp3ToFlac;
+exports.getTranslationsPattern = getTranslationsPattern;
+exports.recaptchav2_exports = recaptchav2_exports;
+exports.transcribeWithGoogle = transcribeWithGoogle;

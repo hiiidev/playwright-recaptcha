@@ -1,6 +1,6 @@
 import type { Frame, Locator } from 'playwright';
-import { RecaptchaNotFoundError } from '../errors.ts';
-import { ELEMENT_TRANSLATIONS, getTranslationsPattern } from './translations.ts';
+import { RecaptchaNotFoundError } from '../errors.js';
+import { ELEMENT_TRANSLATIONS, getTranslationsPattern } from './translations.js';
 
 export class RecaptchaBox {
   public readonly anchorFrame: Frame;

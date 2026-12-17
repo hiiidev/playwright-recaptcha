@@ -5,7 +5,7 @@ export {
   RecaptchaRateLimitError,
   RecaptchaSolveError,
   RecaptchaTimeoutError,
-} from './errors.ts';
+} from './errors.js';
 
 export {
   RecaptchaV2Solver,
@@ -17,17 +17,17 @@ export {
   type RecaptchaV2Options,
   type SolveV2Options,
   type AudioTranscriber,
-} from './recaptchav2/index.ts';
+} from './recaptchav2/index.js';
 
 export {
   RecaptchaV3Solver,
   RecaptchaV3Solver as AsyncSolverV3,
   RecaptchaV3Solver as SolverV3,
   type RecaptchaV3Options,
-} from './recaptchav3/index.ts';
+} from './recaptchav3/index.js';
 
-import * as recaptchav2 from './recaptchav2/index.ts';
-import * as recaptchav3 from './recaptchav3/index.ts';
+import * as recaptchav2 from './recaptchav2/index.js';
+import * as recaptchav3 from './recaptchav3/index.js';
 
 export { recaptchav2, recaptchav3 };
-export { ELEMENT_TRANSLATIONS, OBJECT_TRANSLATIONS, getTranslationsPattern } from './recaptchav2/translations.ts';
+export { ELEMENT_TRANSLATIONS, OBJECT_TRANSLATIONS, getTranslationsPattern } from './recaptchav2/translations.js';
