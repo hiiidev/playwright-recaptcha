@@ -17,8 +17,11 @@ async function main() {
       console.log('Captured reCAPTCHA v3 Token:', token);
 
       const scoreLocator = page.getByText(/Your score is: (\d\.\d)/);
-      if (await scoreLocator.isVisible({ timeout: 5000 }).catch(() => false)) {
+      try {
+        await scoreLocator.waitFor({ state: 'visible', timeout: 5000 });
         console.log(await scoreLocator.innerText());
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
       }
     } finally {
       solver.close();

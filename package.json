@@ -1,6 +1,6 @@
 {
   "name": "recaptcha-playwright",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "A Node.js library for solving reCAPTCHA v2 and v3 with Playwright",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -26,6 +26,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
@@ -34,7 +35,7 @@
     "test": "node --run build && tsc -p tsconfig.package.json && node --test tests/*.test.ts"
   },
   "peerDependencies": {
-    "playwright": ">=1.38.0"
+    "playwright": ">=1.33.0"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -53,7 +54,9 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^26.6.4",
+    "camoucat": "0.5.12",
     "playwright": "^1.63.0",
+    "playwright-core": "1.62.1",
     "tsup": "^8.5.1",
     "typescript": "^7.0.2"
   }

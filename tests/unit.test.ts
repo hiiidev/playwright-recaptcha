@@ -186,19 +186,71 @@ describe('RecaptchaV2Solver', () => {
 
   function setupCheckbox(t: TestContext) {
     const page = createPage();
-    t.mock.method(RecaptchaBox, 'fromFrames', async () => ({
+    const box = {
       rateLimitIsVisible: async () => false,
-      checkbox: { isVisible: async () => true, click() {} },
+      checkbox: { isVisible: async () => true, click: t.mock.fn(async () => {}) },
       framesAreAttached: () => false,
       framesAreDetached: () => true,
-    }));
+      anyChallengeIsVisible: async () => false,
+    };
+    const fromFrames = t.mock.method(RecaptchaBox, 'fromFrames', async () => box);
     const solver = new RecaptchaV2Solver(page as unknown as Page);
-    return { page, solver };
+    return { page, solver, fromFrames, box };
+  }
+
+  test('reports a checkbox that disappears between frame discovery and the click', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const isVisible = t.mock.fn(async () => false);
+    isVisible.mock.mockImplementationOnce(async () => true);
+    const checkbox = { isVisible, isChecked: async () => false, click: t.mock.fn() };
+    const hidden = { isVisible: async () => false, isEnabled: async () => false, or() { return this; } };
+    const frames = [
+      {
+        name: () => 'a-test', url: () => 'https://example.invalid/recaptcha/api2/anchor',
+        isDetached: () => false, getByRole: () => checkbox,
+      },
+      {
+        name: () => 'c-test', url: () => 'https://example.invalid/recaptcha/api2/bframe',
+        isDetached: () => false, getByRole: () => hidden, getByText: () => hidden,
+      },
+    ];
+    const page = Object.assign(createPage(), { frames: () => frames });
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+    const failed = assert.rejects(solver.solveRecaptcha({ wait: true }), {
+      name: 'RecaptchaNotFoundError', message: /checkbox/i,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(isVisible.mock.callCount(), 2);
+    assert.equal(checkbox.click.mock.callCount(), 0);
+    assert.deepEqual(page.eventNames(), []);
+    await failed;
+  });
+
+  for (const state of ['no challenge', 'a pending check']) {
+    test(`bounds the wait after a checkbox click with ${state}`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { page, solver, box } = setupCheckbox(t);
+      box.framesAreAttached = () => true;
+      box.framesAreDetached = () => false;
+      if (state === 'a pending check') box.anyChallengeIsVisible = () => new Promise(() => {});
+      const failed = assert.rejects(solver.solveRecaptcha({ wait: true, waitTimeout: 1 }), {
+        name: 'RecaptchaTimeoutError', message: /checkbox/i,
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(page.listenerCount('response'), 1);
+      t.mock.timers.tick(1);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(page.eventNames(), []);
+      assert.equal(box.checkbox.click.mock.callCount(), 1);
+      await failed;
+    });
   }
 
   test('returns a result received before the first polling interval and removes listeners', async t => {
     const { page, solver } = setupCheckbox(t);
-    const result = solver.solveRecaptcha({ waitTimeout: 150 });
+    const result = solver.solveRecaptcha({ wait: false, waitTimeout: 0 });
     await new Promise(resolve => setImmediate(resolve));
     page.emit('response', {
       url: () => 'https://example.invalid/recaptcha/api2/userverify',
@@ -211,20 +263,80 @@ describe('RecaptchaV2Solver', () => {
     solver.close();
   });
 
+  test('a zero frame wait checks once and reports missing frames without polling', async t => {
+    const page = createPage();
+    const frames = t.mock.method(page, 'frames');
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+    await assert.rejects(solver.solveRecaptcha({ wait: true, waitTimeout: 0 }), RecaptchaNotFoundError);
+    assert.equal(frames.mock.callCount(), 1);
+    assert.deepEqual(page.eventNames(), []);
+    solver.close();
+  });
+
+  test('a zero frame wait accepts an existing frame and allows a delayed result', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { page, solver, fromFrames } = setupCheckbox(t);
+    const pending = solver.solveRecaptcha({ wait: true, waitTimeout: 0 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fromFrames.mock.callCount(), 1);
+    t.mock.timers.tick(29_999);
+    page.emit('response', {
+      url: () => 'https://example.invalid/recaptcha/api2/userverify',
+      ok: () => true,
+      text: async () => '["uvresp","late"]',
+    });
+    assert.equal(await pending, 'late');
+    assert.deepEqual(page.eventNames(), []);
+    solver.close();
+  });
+
+  for (const scenario of ['no response', 'empty response']) {
+    test(`the final result wait times out and removes listeners with ${scenario}`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { page, solver } = setupCheckbox(t);
+      const pending = solver.solveRecaptcha({ wait: true, waitTimeout: 1 });
+      await new Promise(resolve => setImmediate(resolve));
+      if (scenario === 'empty response') {
+        page.emit('response', {
+          url: () => 'https://example.invalid/recaptcha/api2/userverify',
+          ok: () => true,
+          text: async () => '[]',
+        });
+      }
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(page.listenerCount('response'), 1);
+      t.mock.timers.tick(1);
+      await assert.rejects(pending, { name: 'RecaptchaTimeoutError', message: /verification result/ });
+      assert.deepEqual(page.eventNames(), []);
+      solver.close();
+    });
+  }
+
   test('a response body from a timed-out call cannot complete a later call', async t => {
-    const { page, solver } = setupCheckbox(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { page, solver, fromFrames } = setupCheckbox(t);
+    fromFrames.mock.mockImplementationOnce(async () => { throw new RecaptchaNotFoundError(); });
     let finish!: (text: string) => void;
     const body = new Promise<string>(resolve => { finish = resolve; });
-    const first = solver.solveRecaptcha({ waitTimeout: 20 });
+    const first = solver.solveRecaptcha({ wait: true, waitTimeout: 1 });
     page.emit('response', {
       url: () => 'https://example.invalid/recaptcha/api2/userverify',
       ok: () => true,
       text: () => body,
     });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1000);
     await assert.rejects(first, RecaptchaTimeoutError);
-    const second = solver.solveRecaptcha({ waitTimeout: 320 });
+    const second = solver.solveRecaptcha();
     finish('["uvresp","old"]');
-    await assert.rejects(second, RecaptchaTimeoutError);
+    await new Promise(resolve => setImmediate(resolve));
+    page.emit('response', {
+      url: () => 'https://example.invalid/recaptcha/api2/userverify',
+      ok: () => true,
+      text: async () => '["uvresp","current"]',
+    });
+    assert.equal(await second, 'current');
     assert.equal(page.listenerCount('response'), 0);
     solver.close();
   });

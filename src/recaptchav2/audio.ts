@@ -3,6 +3,8 @@ import { RecaptchaSolveError } from '../errors.js';
 
 export type AudioTranscriber = (audioBuffer: Buffer, language: string) => Promise<string | null>;
 
+const DEFAULT_GOOGLE_KEY = 'AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw';
+
 /**
  * Transcode an MP3 buffer into 16kHz mono FLAC using ffmpeg.
  */
@@ -53,13 +55,9 @@ export async function convertMp3ToFlac(
 export async function transcribeWithGoogle(
   flacBuffer: Buffer,
   language: string = 'en-US',
-  apiKey = process.env.GOOGLE_SPEECH_API_KEY,
+  apiKey: string = DEFAULT_GOOGLE_KEY,
   signal?: AbortSignal
 ): Promise<string | null> {
-  if (!apiKey) {
-    throw new RecaptchaSolveError('Provide a Google Speech API key or set GOOGLE_SPEECH_API_KEY.');
-  }
-
   const url = `https://www.google.com/speech-api/v2/recognize?client=chromium&lang=${encodeURIComponent(
     language
   )}&key=${encodeURIComponent(apiKey)}&pFilter=0`;

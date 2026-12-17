@@ -538,6 +538,7 @@ var RecaptchaBox = class _RecaptchaBox {
     return this.checkbox.isChecked().catch(() => false);
   }
 };
+var DEFAULT_GOOGLE_KEY = "AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw";
 async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg", signal) {
   return new Promise((resolve, reject) => {
     const proc = child_process.spawn(ffmpegPath, [
@@ -573,10 +574,7 @@ async function convertMp3ToFlac(mp3Buffer, ffmpegPath = "ffmpeg", signal) {
     proc.stdin.end(mp3Buffer);
   });
 }
-async function transcribeWithGoogle(flacBuffer, language = "en-US", apiKey = process.env.GOOGLE_SPEECH_API_KEY, signal) {
-  if (!apiKey) {
-    throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Provide a Google Speech API key or set GOOGLE_SPEECH_API_KEY.");
-  }
+async function transcribeWithGoogle(flacBuffer, language = "en-US", apiKey = DEFAULT_GOOGLE_KEY, signal) {
   const url = `https://www.google.com/speech-api/v2/recognize?client=chromium&lang=${encodeURIComponent(
     language
   )}&key=${encodeURIComponent(apiKey)}&pFilter=0`;
@@ -636,7 +634,6 @@ var RecaptchaV2Solver = class {
   page;
   attempts;
   capsolverApiKey;
-  googleSpeechApiKey;
   ffmpegPath;
   customTranscriber;
   closed = false;
@@ -645,7 +642,6 @@ var RecaptchaV2Solver = class {
     this.page = page;
     this.attempts = options.attempts ?? 5;
     this.capsolverApiKey = options.capsolverApiKey ?? process.env.CAPSOLVER_API_KEY;
-    this.googleSpeechApiKey = options.googleSpeechApiKey;
     this.ffmpegPath = options.ffmpegPath ?? "ffmpeg";
     this.customTranscriber = options.transcribeAudio;
   }
@@ -669,10 +665,30 @@ var RecaptchaV2Solver = class {
     }
     return null;
   }
-  async getCapsolverResponse(recaptchaBox, image, ctx) {
-    if (!image.ok()) {
-      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Image download returned HTTP ${image.status()}.`);
+  async download(source, kind, ctx) {
+    let owned;
+    try {
+      let response;
+      if (typeof source === "string") {
+        owned = await this.page.request.get(source, ctx.actionOptions());
+        response = owned;
+      } else {
+        response = source;
+      }
+      if (!response.ok()) {
+        throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`${kind} download returned HTTP ${response.status()}.`);
+      }
+      return await response.body();
+    } catch (cause) {
+      if (cause instanceof chunkR5ZZQED2_cjs.RecaptchaError) throw cause;
+      throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`${kind} download failed.`, { cause });
+    } finally {
+      await owned?.dispose();
     }
+  }
+  async getCapsolverResponse(recaptchaBox, image, ctx) {
+    const imageBuffer = await this.download(image, "Image", ctx);
+    ctx.signal.throwIfAborted();
     const taskObject = await this.getTaskObject(recaptchaBox);
     if (taskObject === null) {
       return null;
@@ -681,12 +697,13 @@ var RecaptchaV2Solver = class {
       clientKey: this.capsolverApiKey,
       task: {
         type: "ReCaptchaV2Classification",
-        image: (await image.body()).toString("base64"),
+        image: imageBuffer.toString("base64"),
         question: taskObject
       }
     };
+    let response;
     try {
-      const response = await this.page.request.post("https://api.capsolver.com/createTask", {
+      response = await this.page.request.post("https://api.capsolver.com/createTask", {
         data: payload,
         ...ctx.actionOptions()
       });
@@ -705,6 +722,8 @@ var RecaptchaV2Solver = class {
     } catch (cause) {
       if (cause instanceof chunkR5ZZQED2_cjs.RecaptchaError) throw cause;
       throw new chunkR5ZZQED2_cjs.CapSolverError("CapSolver request failed.", { cause });
+    } finally {
+      await response?.dispose();
     }
   }
   async solveTiles(recaptchaBox, indexes, ctx) {
@@ -726,7 +745,8 @@ var RecaptchaV2Solver = class {
         await tile.evaluate(styleScript);
       }
     }
-    while (changingTiles.size > 0) {
+    const startedAt = Date.now();
+    while (changingTiles.size > 0 && Date.now() - startedAt < 6e4) {
       for (const [index, oldUrl] of Array.from(changingTiles.entries())) {
         const tile = recaptchaBox.tileSelector.nth(index);
         const imageUrl = await tile.locator("img").getAttribute("src", ctx.actionOptions());
@@ -734,8 +754,7 @@ var RecaptchaV2Solver = class {
           continue;
         }
         changingTiles.set(index, imageUrl);
-        const response = await this.page.request.get(imageUrl, ctx.actionOptions());
-        const solution = await this.getCapsolverResponse(recaptchaBox, response, ctx);
+        const solution = await this.getCapsolverResponse(recaptchaBox, imageUrl, ctx);
         if (!solution?.hasObject) {
           changingTiles.delete(index);
           continue;
@@ -747,18 +766,14 @@ var RecaptchaV2Solver = class {
     }
   }
   async transcribeAudio(audioUrl, language, ctx) {
+    const mp3Buffer = await this.download(audioUrl, "Audio", ctx);
+    ctx.signal.throwIfAborted();
     try {
-      const response = await this.page.request.get(audioUrl, ctx.actionOptions());
-      if (!response.ok()) {
-        throw new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Audio download returned HTTP ${response.status()}.`);
-      }
-      const mp3Buffer = await response.body();
-      ctx.signal.throwIfAborted();
       if (this.customTranscriber) {
         return await this.customTranscriber(mp3Buffer, language);
       }
       const flacBuffer = await convertMp3ToFlac(mp3Buffer, this.ffmpegPath, ctx.signal);
-      return await transcribeWithGoogle(flacBuffer, language, this.googleSpeechApiKey, ctx.signal);
+      return await transcribeWithGoogle(flacBuffer, language, void 0, ctx.signal);
     } catch (cause) {
       if (cause instanceof chunkR5ZZQED2_cjs.RecaptchaError) throw cause;
       throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Audio transcription failed.", { cause });
@@ -791,9 +806,7 @@ var RecaptchaV2Solver = class {
     }
   }
   async submitAudioText(recaptchaBox, text, ctx) {
-    const textbox = recaptchaBox.audioChallengeTextbox;
-    await textbox.clear(ctx.actionOptions());
-    await textbox.pressSequentially(text, ctx.actionOptions());
+    await recaptchaBox.audioChallengeTextbox.fill(text, ctx.actionOptions());
     const [userverifyResp] = await Promise.all([
       this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/userverify/, ctx.actionOptions()),
       recaptchaBox.verifyButton.click(ctx.actionOptions())
@@ -817,32 +830,28 @@ var RecaptchaV2Solver = class {
         throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
       }
       if (await recaptchaBox.challengeIsSolved() || await recaptchaBox.tryAgainIsVisible()) {
-        return "done";
+        return;
       }
       if (await recaptchaBox.checkNewImagesIsVisible() || await recaptchaBox.selectAllMatchingIsVisible()) {
-        return "reload";
+        await Promise.all([
+          this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/payload/, ctx.actionOptions()),
+          recaptchaBox.newChallengeButton.click(ctx.actionOptions())
+        ]);
+        return;
       }
       await ctx.pause();
     }
-    return "done";
   }
   async solveImageChallenge(recaptchaBox, ctx) {
     while (recaptchaBox.framesAreAttached()) {
-      if (!ctx.payloadResponse) {
-        const image = recaptchaBox.imageChallenge.locator("img").first();
-        const imageUrl = await image.getAttribute("src", ctx.actionOptions());
-        if (imageUrl) {
-          ctx.payloadResponse = await this.page.request.get(imageUrl, ctx.actionOptions());
-        }
-      }
-      if (!ctx.payloadResponse) {
+      const image = ctx.payloadResponse ?? await recaptchaBox.imageChallenge.locator("img").first().getAttribute("src", ctx.actionOptions());
+      if (!image) {
         await ctx.pause();
         continue;
       }
-      const solution = await this.getCapsolverResponse(recaptchaBox, ctx.payloadResponse, ctx);
+      const solution = await this.getCapsolverResponse(recaptchaBox, image, ctx);
       if (!solution?.objects?.length) {
         ctx.payloadResponse = null;
-        ctx.retry();
         await Promise.all([
           this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/, ctx.actionOptions()),
           recaptchaBox.newChallengeButton.click(ctx.actionOptions())
@@ -857,13 +866,10 @@ var RecaptchaV2Solver = class {
       }
       await this.solveTiles(recaptchaBox, solution.objects, ctx);
       ctx.payloadResponse = null;
-      let button = recaptchaBox.skipButton.or(recaptchaBox.nextButton);
+      const button = recaptchaBox.skipButton.or(recaptchaBox.nextButton);
       if (await button.isHidden()) {
-        const result = await this.submitTileAnswers(recaptchaBox, ctx);
-        if (result === "done") return;
-        button = recaptchaBox.newChallengeButton;
+        return this.submitTileAnswers(recaptchaBox, ctx);
       }
-      ctx.retry();
       await Promise.all([
         this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/payload/, ctx.actionOptions()),
         button.click(ctx.actionOptions())
@@ -882,7 +888,6 @@ var RecaptchaV2Solver = class {
       if (text !== null) {
         return this.submitAudioText(recaptchaBox, text, ctx);
       }
-      ctx.retry();
       await Promise.all([
         this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/reload/, ctx.actionOptions()),
         recaptchaBox.newChallengeButton.click(ctx.actionOptions())
@@ -907,33 +912,33 @@ var RecaptchaV2Solver = class {
     if (this.closed || this.page.isClosed()) {
       throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed.");
     }
-    const timeout = options.waitTimeout ?? 3e4;
-    let attempts = options.attempts ?? this.attempts;
+    const waitTimeout = options.waitTimeout ?? 30;
+    const attempts = options.attempts ?? this.attempts;
     if (options.imageChallenge && !this.capsolverApiKey) {
       throw new chunkR5ZZQED2_cjs.CapSolverError(
         "You must provide a CapSolver API key to solve image challenges."
       );
     }
     if (!Number.isInteger(attempts) || attempts < 1) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError();
-    if (!Number.isFinite(timeout) || timeout <= 0) throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
-    const deadline = Date.now() + timeout;
+    if (options.wait && (!Number.isFinite(waitTimeout) || waitTimeout < 0)) {
+      throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    const ctx = {
-      signal,
-      payloadResponse: null,
-      actionOptions() {
-        signal.throwIfAborted();
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
-        return { timeout: remaining, signal };
-      },
-      pause: (ms = 250) => promises.setTimeout(ms, void 0, { signal }),
-      retry() {
-        if (--attempts === 0) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError();
-      }
-    };
     const result = new Promise((resolve, reject) => {
+      const ctx = {
+        signal,
+        payloadResponse: null,
+        startTimer(ms, message) {
+          clearTimeout(ctx.timer);
+          ctx.timer = setTimeout(() => reject(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError(message)), ms);
+        },
+        actionOptions() {
+          signal.throwIfAborted();
+          return { signal };
+        },
+        pause: (ms = 250) => promises.setTimeout(ms, void 0, { signal })
+      };
       const onResponse = async (response) => {
         const url = response.url();
         if (/\/recaptcha\/(api2|enterprise)\/payload/.test(url)) {
@@ -954,17 +959,23 @@ var RecaptchaV2Solver = class {
         }
       };
       const onClose = () => reject(new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed."));
-      const timer = setTimeout(() => reject(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError()), timeout);
+      if (options.wait && waitTimeout > 0) {
+        const timeoutMs = waitTimeout <= 1e3 ? waitTimeout * 1e3 : waitTimeout;
+        ctx.startTimer(timeoutMs);
+      }
       this.cancel = onClose;
       this.page.on("response", onResponse);
       this.page.on("close", onClose);
       signal.addEventListener("abort", () => {
-        clearTimeout(timer);
+        clearTimeout(ctx.timer);
         this.page.off("response", onResponse);
         this.page.off("close", onClose);
         this.cancel = void 0;
       }, { once: true });
-      this.solve(options, ctx).catch(reject);
+      this.solve(options.imageChallenge ?? false, attempts, ctx).then(() => {
+        if (signal.aborted) return;
+        ctx.startTimer(3e4, "Timed out waiting for the verification result.");
+      }, reject);
     });
     try {
       return await result;
@@ -978,21 +989,24 @@ var RecaptchaV2Solver = class {
       controller.abort();
     }
   }
-  async solve({ wait, imageChallenge }, ctx) {
+  async solve(imageChallenge, attempts, ctx) {
     let recaptchaBox;
     while (true) {
       try {
         recaptchaBox = await RecaptchaBox.fromFrames(this.page.frames());
         break;
       } catch (err) {
-        if (!wait || !(err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError)) throw err;
+        if (!ctx.timer || !(err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError)) throw err;
         await ctx.pause();
       }
     }
+    ctx.signal.throwIfAborted();
+    ctx.startTimer(3e4, "Timed out waiting for the checkbox or challenge.");
     if (await recaptchaBox.rateLimitIsVisible()) {
       throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
     }
-    if (await recaptchaBox.checkbox.isVisible()) {
+    const checkboxVisible = await recaptchaBox.checkbox.isVisible();
+    if (checkboxVisible) {
       const clickTimestamp = Date.now();
       await this.clickCheckbox(recaptchaBox, ctx);
       if (recaptchaBox.framesAreDetached() || !await recaptchaBox.anyChallengeIsVisible() || await recaptchaBox.challengeIsSolved()) {
@@ -1005,14 +1019,18 @@ var RecaptchaV2Solver = class {
       }
     }
     while (!await recaptchaBox.anyChallengeIsVisible()) {
+      if (!checkboxVisible) {
+        throw new chunkR5ZZQED2_cjs.RecaptchaNotFoundError("Neither the checkbox nor a challenge is visible.");
+      }
       await ctx.pause();
     }
+    clearTimeout(ctx.timer);
     if (imageChallenge && await recaptchaBox.imageChallengeButton.isVisible()) {
       await recaptchaBox.imageChallengeButton.click(ctx.actionOptions());
     } else if (!imageChallenge && await recaptchaBox.audioChallengeButton.isVisible()) {
       await recaptchaBox.audioChallengeButton.click(ctx.actionOptions());
     }
-    while (true) {
+    for (let remaining = attempts; remaining > 0; remaining--) {
       if (imageChallenge) {
         await this.solveImageChallenge(recaptchaBox, ctx);
       } else {
@@ -1021,8 +1039,8 @@ var RecaptchaV2Solver = class {
       if (recaptchaBox.framesAreDetached() || !await recaptchaBox.anyChallengeIsVisible() || await recaptchaBox.challengeIsSolved()) {
         return;
       }
-      ctx.retry();
     }
+    throw new chunkR5ZZQED2_cjs.RecaptchaSolveError();
   }
 };
 Object.defineProperty(module.exports, 'default', { value: module.exports });

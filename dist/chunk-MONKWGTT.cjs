@@ -13,13 +13,13 @@ chunkR5ZZQED2_cjs.__export(recaptchav3_exports, {
 // src/recaptchav3/solver.ts
 var RecaptchaV3Solver = class {
   page;
-  defaultTimeoutMs;
+  defaultTimeout;
   // Replacing the cache invalidates response bodies still being read.
   cache;
   pending;
   constructor(page, options = {}) {
     this.page = page;
-    this.defaultTimeoutMs = options.timeout ?? 3e4;
+    this.defaultTimeout = options.timeout ?? 30;
     this.cache = page.isClosed() ? null : {};
     if (!this.cache) return;
     this.page.on("close", this.handleClose);
@@ -61,12 +61,12 @@ var RecaptchaV3Solver = class {
   /**
    * Wait for the reCAPTCHA v3 to be solved and return the `g-recaptcha-response` token.
    *
-   * @param timeout Maximum wait in milliseconds. Defaults to the constructor timeout.
+   * @param timeout Maximum wait in seconds (milliseconds above 1000). Defaults to the constructor timeout.
    * @returns The `g-recaptcha-response` token.
    * @throws RecaptchaTimeoutError If the solve timeout has been exceeded.
    * @throws RecaptchaSolveError If the page or solver has been closed.
    */
-  async solveRecaptcha(timeout = this.defaultTimeoutMs) {
+  async solveRecaptcha(timeout = this.defaultTimeout) {
     if (!this.cache) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed.");
     if (!Number.isFinite(timeout) || timeout <= 0 && !this.cache.result) {
       this.cache = {};
@@ -78,6 +78,7 @@ var RecaptchaV3Solver = class {
       if (result instanceof Error) throw result;
       return result;
     }
+    const timeoutMs = timeout <= 1e3 ? timeout * 1e3 : timeout;
     return new Promise((resolve, reject) => {
       const finish = (result) => {
         clearTimeout(timer);
@@ -86,7 +87,7 @@ var RecaptchaV3Solver = class {
         if (result instanceof Error) reject(result);
         else resolve(result);
       };
-      const timer = setTimeout(() => finish(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError()), timeout);
+      const timer = setTimeout(() => finish(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError()), timeoutMs);
       this.pending = finish;
     });
   }

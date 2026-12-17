@@ -6,37 +6,40 @@ Ported and enhanced from the popular Python library [Xewdy444/Playwright-reCAPTC
 
 > [!IMPORTANT]
 > **System Requirements**  
-> - **Node.js**: Minimum requirement is **`Node.js >= 18.0.0`**.  
-> - **Playwright**: Version 1.38.0 or later is required for [`locator.pressSequentially()`](https://playwright.dev/docs/api/class-locator#locator-press-sequentially).
-> - **Built-in audio transcription**: Set `GOOGLE_SPEECH_API_KEY` or pass `googleSpeechApiKey` to the v2 constructor. The library uses `ffmpeg` to convert MP3 audio to 16 kHz mono FLAC. A custom `transcribeAudio` function needs neither the Google key nor FFmpeg.
+> - **Node.js**: The library requires Node.js 18 or later. Check the minimum Node.js version required by your Playwright release. This repository uses Playwright 1.63, which requires Node.js 20 or later.
+> - **Playwright**: Version 1.33.0 or later is required for [`locator.or()`](https://playwright.dev/docs/api/class-locator#locator-or). Cancelling in-progress Playwright actions with [`AbortSignal`](https://playwright.dev/docs/release-notes#version-162) requires version 1.62 or later.
+> - **Built-in audio transcription**: The library uses `ffmpeg` to convert MP3 audio to 16 kHz mono FLAC and uses the built-in Google Speech key by default. A custom `transcribeAudio` function receives the MP3 audio without conversion.
 
 ---
 
-## System Requirements (FFmpeg & FLAC Installation)
+## FFmpeg installation
 
-Install FFmpeg and FLAC according to your operating system or container environment:
+Built-in transcription requires FFmpeg with MP3 decoding and FLAC output support. Skip this section if you supply a custom `transcribeAudio` function.
 
-| Platform | Installation Command | Verify Command |
-| :--- | :--- | :--- |
-| **macOS** | `brew install ffmpeg flac` | `ffmpeg -version && flac -v` |
-| **Debian / Ubuntu** | `sudo apt-get update && sudo apt-get install -y ffmpeg flac` | `ffmpeg -version && flac -v` |
-| **CentOS / RHEL / Fedora** | `sudo yum install epel-release && sudo yum install -y ffmpeg flac` | `ffmpeg -version && flac -v` |
-| **Alpine Linux (Docker)** | `apk add --no-cache ffmpeg flac` | `ffmpeg -version && flac -v` |
-| **Windows** | `winget install Gyan.FFmpeg` or download from [ffmpeg.org](https://ffmpeg.org/download.html) | `ffmpeg -version` |
+| Platform | Installation command |
+| :--- | :--- |
+| **macOS** | `brew install ffmpeg` |
+| **Debian / Ubuntu** | `sudo apt-get update && sudo apt-get install -y ffmpeg` |
+| **CentOS / RHEL / Fedora** | `sudo yum install epel-release && sudo yum install -y ffmpeg` |
+| **Alpine Linux (Docker)** | `apk add --no-cache ffmpeg` |
+| **Windows** | `winget install Gyan.FFmpeg` or download from [ffmpeg.org](https://ffmpeg.org/download.html) |
+
+Run `ffmpeg -version` inside the environment that runs Node.js. The library invokes only `ffmpeg`.
+
+- If FFmpeg fails to start with a missing shared library such as `libFLAC.so.12`, install FFmpeg with its runtime dependencies in the final container image.
+- If FFmpeg starts but conversion fails, check for a `flac` entry in both [`ffmpeg -hide_banner -encoders` and `ffmpeg -hide_banner -muxers`](https://ffmpeg.org/ffmpeg.html). If either entry is missing, use a build with FLAC support.
 
 > 🐳 **Docker Users**: Add the following lines to your `Dockerfile`:
 >
 > **For Debian / Ubuntu based images (`node:20`, `node:22`, etc.):**
 > ```dockerfile
-> RUN apt-get update && apt-get install -y --no-install-recommends \
->     ffmpeg \
->     flac \
+> RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
 >  && rm -rf /var/lib/apt/lists/*
 > ```
 >
 > **For Alpine based images (`node:alpine`):**
 > ```dockerfile
-> RUN apk add --no-cache ffmpeg flac
+> RUN apk add --no-cache ffmpeg
 > ```
 
 ---
@@ -56,14 +59,13 @@ yarn add recaptcha-playwright
 
 ---
 
-## Upgrading from 1.0.0 to 1.0.1
+## Upgrading from 1.0.0 to 1.1.0
 
-This patch includes changes that can affect existing callers.
+Review these changes before upgrading.
 
-- Pass all timeouts in milliseconds. For example, change `timeout: 30` to `timeout: 30_000`. In v2, `waitTimeout` now covers the entire call, including retries.
-- Remove the `humanTyping` and `typingDelay` options. Audio input uses Playwright 1.38 or later with no added keystroke delay.
-- For built-in audio transcription, set `GOOGLE_SPEECH_API_KEY` or supply `googleSpeechApiKey`. The package no longer includes a key.
+- Remove the `humanTyping` and `typingDelay` options. The solver now uses `fill()` for all audio answers.
 - `CapSolverError` now extends `RecaptchaError`. Check for the more specific class first.
+- The v2 solver reports a missing checkbox and challenge with `RecaptchaNotFoundError`. The checkbox interaction and the final result each have a separate 30-second timeout. See [Timeouts and retries](#timeouts-and-retries).
 
 TypeScript projects need Node.js types. Install `@types/node` as a development dependency and include `"node"` in `compilerOptions.types` if your project lists types explicitly.
 
@@ -86,7 +88,7 @@ TypeScript projects need Node.js types. Install `@types/node` as a development d
 
 ### 1. reCAPTCHA v2 (Audio Challenge)
 
-The audio input is cleared before each answer. The solver calls `pressSequentially()` once with the entire text and no added delay.
+The solver calls [`locator.fill()`](https://playwright.dev/docs/api/class-locator#locator-fill) once per answer, replacing any previous text in the input.
 
 ```javascript
 import { chromium } from 'playwright';
@@ -166,7 +168,7 @@ const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage();
 
 // 1. Initialize solver listener before navigation
-const solver = new recaptchav3.Solver(page, { timeout: 30_000 });
+const solver = new recaptchav3.Solver(page, { timeout: 30 });
 
 try {
   // 2. Navigate to page
@@ -178,8 +180,11 @@ try {
 
   // Read detected score if available
   const scoreLocator = page.getByText(/Your score is: (\d\.\d)/);
-  if (await scoreLocator.isVisible({ timeout: 5000 }).catch(() => false)) {
+  try {
+    await scoreLocator.waitFor({ state: 'visible', timeout: 5000 });
     console.log(await scoreLocator.innerText());
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
   }
 } finally {
   solver.close();
@@ -239,11 +244,16 @@ const solver = new recaptchav2.Solver(page, {
 
 Use one active call per solver instance. Wait for it to finish before starting the next call on that instance.
 
-- **v2** uses `solveRecaptcha({ waitTimeout: 30_000 })` as the time limit for the entire call, including all attempts. With `wait: false` (the default), missing frames cause an immediate `RecaptchaNotFoundError`. Set `wait: true` to wait for the frames within the same time limit.
-- **v2** allows five attempts by default. A per-call `attempts` value overrides the constructor setting. Each new audio or image challenge counts as an attempt, including those with no transcription or classification result. Dependency failures stop the call immediately. A custom transcriber that outlives the timeout must handle its own cleanup. The solver ignores its late result.
-- **v3** uses the constructor's `timeout` (default `30_000`) unless overridden by `solveRecaptcha(timeout)`. A result received before the call is returned once. Main-frame navigation clears the cached result.
+The v2 `waitTimeout` and v3 `timeout` options default to 30 seconds. Values up to and including `1000` are seconds. Larger values are milliseconds. For example, `30` and `30_000` both mean 30 seconds.
 
-Both solvers stop waiting when the page or solver closes. Each call ignores response bodies that were still being read when a previous call finished.
+- **v2 frame wait**. With `wait: false` (the default), the solver ignores `waitTimeout`. With `wait: true`, the timer stops when the frames are found. An expired wait raises `RecaptchaTimeoutError`. Setting `waitTimeout: 0` checks once, just like `wait: false`. If that check finds no frames, the solver throws `RecaptchaNotFoundError`.
+- **v2 checkbox**. Once the frames are found, the solver allows 30 seconds for the checkbox interaction and the initial challenge to appear. If both the checkbox and the challenge are absent before the click, the call fails with `RecaptchaNotFoundError`. If the wait expires, the call fails with `RecaptchaTimeoutError`. This timer is independent of `waitTimeout`.
+- **v2 final result**. Once page interactions finish, the solver waits up to 30 seconds for a pending verification result. If no result arrives, it throws `RecaptchaTimeoutError`. This timer is independent of `waitTimeout`.
+- **v2 attempts**. The default is five. A per-call `attempts` value overrides the constructor setting. Only unsuccessful submissions count. An empty transcription, an empty classification or a switch to the next image set leaves the count unchanged. Dependency errors stop the call.
+- **v2 dynamic images**. Each round of polling for replacement images has its own 60-second limit. The solver then continues with the current selection.
+- **v3** uses the constructor's `timeout` unless overridden by `solveRecaptcha(timeout)`. A result received before the call is returned once. Main-frame navigation clears the cached result.
+
+Both solvers stop waiting when the page or solver closes. Each call ignores response bodies that were still being read when a previous call finished. A custom transcriber is responsible for its own cleanup.
 
 ## Error Handling
 
@@ -286,6 +296,12 @@ node examples/recaptchav2-image.js
 # Run reCAPTCHA v3 interception example
 node examples/recaptchav3.js
 ```
+
+---
+
+## Changelog
+
+See the [changelog](CHANGELOG.md) for release history.
 
 ---
 

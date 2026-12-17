@@ -2,20 +2,20 @@ import type { Frame, Page, Response } from 'playwright';
 import { RecaptchaSolveError, RecaptchaTimeoutError } from '../errors.js';
 
 export interface RecaptchaV3Options {
-  /** Maximum wait in milliseconds. Defaults to 30,000. */
+  /** Values up to 1000 are seconds, larger values are milliseconds. Defaults to 30 seconds. */
   timeout?: number;
 }
 
 export class RecaptchaV3Solver {
   private page: Page;
-  private defaultTimeoutMs: number;
+  private defaultTimeout: number;
   // Replacing the cache invalidates response bodies still being read.
   private cache: { result?: string | RecaptchaSolveError } | null;
   private pending?: (result: string | Error) => void;
 
   constructor(page: Page, options: RecaptchaV3Options = {}) {
     this.page = page;
-    this.defaultTimeoutMs = options.timeout ?? 30_000;
+    this.defaultTimeout = options.timeout ?? 30;
     this.cache = page.isClosed() ? null : {};
     if (!this.cache) return;
 
@@ -65,12 +65,12 @@ export class RecaptchaV3Solver {
   /**
    * Wait for the reCAPTCHA v3 to be solved and return the `g-recaptcha-response` token.
    *
-   * @param timeout Maximum wait in milliseconds. Defaults to the constructor timeout.
+   * @param timeout Maximum wait in seconds (milliseconds above 1000). Defaults to the constructor timeout.
    * @returns The `g-recaptcha-response` token.
    * @throws RecaptchaTimeoutError If the solve timeout has been exceeded.
    * @throws RecaptchaSolveError If the page or solver has been closed.
    */
-  public async solveRecaptcha(timeout = this.defaultTimeoutMs): Promise<string> {
+  public async solveRecaptcha(timeout = this.defaultTimeout): Promise<string> {
     if (!this.cache) throw new RecaptchaSolveError('The page or solver has been closed.');
     if (!Number.isFinite(timeout) || (timeout <= 0 && !this.cache.result)) {
       this.cache = {};
@@ -83,6 +83,7 @@ export class RecaptchaV3Solver {
       return result;
     }
 
+    const timeoutMs = timeout <= 1000 ? timeout * 1000 : timeout;
     return new Promise<string>((resolve, reject) => {
       const finish = (result: string | Error) => {
         clearTimeout(timer);
@@ -91,7 +92,7 @@ export class RecaptchaV3Solver {
         if (result instanceof Error) reject(result);
         else resolve(result);
       };
-      const timer = setTimeout(() => finish(new RecaptchaTimeoutError()), timeout);
+      const timer = setTimeout(() => finish(new RecaptchaTimeoutError()), timeoutMs);
       this.pending = finish;
     });
   }
