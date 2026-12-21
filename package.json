@@ -1,6 +1,6 @@
 {
   "name": "recaptcha-playwright",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A Node.js library for solving reCAPTCHA v2 and v3 with Playwright",
   "type": "module",
   "main": "./dist/index.cjs",

@@ -408,17 +408,17 @@ var RecaptchaBox = class _RecaptchaBox {
       if (!box.framesAreAttached()) {
         continue;
       }
-      const [checkboxVisible, audioVisible, imageVisible] = await Promise.all([
-        box.checkbox.isVisible().catch(() => false),
-        box.audioChallengeButton.isVisible().catch(() => false),
-        box.imageChallengeButton.isVisible().catch(() => false)
-      ]);
+      const checkboxVisible = await box.checkbox.isVisible().catch(() => false);
       if (checkboxVisible) {
         const checked = await box.checkbox.isChecked().catch(() => false);
         if (!checked) {
           return box;
         }
       }
+      const [audioVisible, imageVisible] = await Promise.all([
+        box.audioChallengeButton.isVisible().catch(() => false),
+        box.imageChallengeButton.isVisible().catch(() => false)
+      ]);
       if (audioVisible) {
         const enabled = await box.audioChallengeButton.isEnabled().catch(() => false);
         if (enabled) {
@@ -806,10 +806,12 @@ var RecaptchaV2Solver = class {
     }
   }
   async submitAudioText(recaptchaBox, text, ctx) {
-    await recaptchaBox.audioChallengeTextbox.fill(text, ctx.actionOptions());
+    const textbox = recaptchaBox.audioChallengeTextbox;
+    await textbox.fill("", ctx.actionOptions());
+    await textbox.type(text, ctx.actionOptions());
     const [userverifyResp] = await Promise.all([
       this.page.waitForResponse(/\/recaptcha\/(api2|enterprise)\/userverify/, ctx.actionOptions()),
-      recaptchaBox.verifyButton.click(ctx.actionOptions())
+      textbox.press("Enter", ctx.actionOptions())
     ]);
     const failure = await userverifyResp.finished();
     if (failure) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("Verification response failed.", { cause: failure });
@@ -926,6 +928,8 @@ var RecaptchaV2Solver = class {
     const controller = new AbortController();
     const { signal } = controller;
     const result = new Promise((resolve, reject) => {
+      let interactionComplete = false;
+      let token;
       const ctx = {
         signal,
         payloadResponse: null,
@@ -952,8 +956,8 @@ var RecaptchaV2Solver = class {
         }
         try {
           const text = await response.text();
-          const token = /"uvresp","(.*?)"/.exec(text)?.[1];
-          if (token) resolve(token);
+          token = /"uvresp","(.*?)"/.exec(text)?.[1] || void 0;
+          if (interactionComplete && token) resolve(token);
         } catch (cause) {
           reject(new chunkR5ZZQED2_cjs.RecaptchaSolveError("Verification response failed.", { cause }));
         }
@@ -974,7 +978,9 @@ var RecaptchaV2Solver = class {
       }, { once: true });
       this.solve(options.imageChallenge ?? false, attempts, ctx).then(() => {
         if (signal.aborted) return;
-        ctx.startTimer(3e4, "Timed out waiting for the verification result.");
+        interactionComplete = true;
+        if (token) resolve(token);
+        else ctx.startTimer(3e4, "Timed out waiting for the verification result.");
       }, reject);
     });
     try {
@@ -991,22 +997,52 @@ var RecaptchaV2Solver = class {
   }
   async solve(imageChallenge, attempts, ctx) {
     let recaptchaBox;
+    let clickedAnchor;
+    let clickedCheckbox;
     while (true) {
+      const frames = this.page.frames();
       try {
-        recaptchaBox = await RecaptchaBox.fromFrames(this.page.frames());
+        recaptchaBox = await RecaptchaBox.fromFrames(
+          clickedAnchor ? frames.filter(
+            (frame) => frame === clickedAnchor || !/\/recaptcha\/(api2|enterprise)\/anchor/.test(frame.url())
+          ) : frames
+        );
         break;
       } catch (err) {
-        if (!ctx.timer || !(err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError)) throw err;
+        if (!(err instanceof chunkR5ZZQED2_cjs.RecaptchaNotFoundError)) throw err;
+        if (!clickedAnchor) {
+          for (const frame of frames) {
+            if (!/\/recaptcha\/(api2|enterprise)\/anchor/.test(frame.url()) || frame.isDetached()) {
+              continue;
+            }
+            const checkbox = frame.getByRole("checkbox", {
+              name: getTranslationsPattern(ELEMENT_TRANSLATIONS.im_not_a_robot)
+            });
+            if (await checkbox.isVisible().catch(() => false) && !await checkbox.isChecked().catch(() => false)) {
+              ctx.startTimer(3e4, "Timed out waiting for the checkbox or challenge.");
+              await checkbox.click(ctx.actionOptions());
+              clickedAnchor = frame;
+              clickedCheckbox = checkbox;
+              break;
+            }
+          }
+        }
+        if (clickedAnchor && (clickedAnchor.isDetached() || await clickedCheckbox.isChecked().catch(() => false))) {
+          return;
+        }
+        if (!ctx.timer) throw err;
         await ctx.pause();
       }
     }
     ctx.signal.throwIfAborted();
-    ctx.startTimer(3e4, "Timed out waiting for the checkbox or challenge.");
+    if (!clickedAnchor) {
+      ctx.startTimer(3e4, "Timed out waiting for the checkbox or challenge.");
+    }
     if (await recaptchaBox.rateLimitIsVisible()) {
       throw new chunkR5ZZQED2_cjs.RecaptchaRateLimitError();
     }
     const checkboxVisible = await recaptchaBox.checkbox.isVisible();
-    if (checkboxVisible) {
+    if (!clickedAnchor && checkboxVisible) {
       const clickTimestamp = Date.now();
       await this.clickCheckbox(recaptchaBox, ctx);
       if (recaptchaBox.framesAreDetached() || !await recaptchaBox.anyChallengeIsVisible() || await recaptchaBox.challengeIsSolved()) {
@@ -1019,7 +1055,7 @@ var RecaptchaV2Solver = class {
       }
     }
     while (!await recaptchaBox.anyChallengeIsVisible()) {
-      if (!checkboxVisible) {
+      if (!checkboxVisible && !clickedAnchor) {
         throw new chunkR5ZZQED2_cjs.RecaptchaNotFoundError("Neither the checkbox nor a challenge is visible.");
       }
       await ctx.pause();

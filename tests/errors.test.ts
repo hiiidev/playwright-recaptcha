@@ -245,15 +245,27 @@ function audioSolver(t: TestContext, options: RecaptchaV2Options, status = 200) 
     newChallengeButton: { click: async () => { revision++; actions.push('reload'); } },
     audioChallengeTextbox: {
       fill: async (text: string, options: { signal: AbortSignal; timeout?: number }) => {
+        assert.equal(text, '');
+        assert.equal(options.signal.aborted, false);
+        assert.equal(options.timeout, undefined);
+        actions.push('clear');
+      },
+      type: async (text: string, options: { signal: AbortSignal; timeout?: number }) => {
         assert.equal(options.signal.aborted, false);
         assert.equal(options.timeout, undefined);
         actions.push(text);
+      },
+      press: async (key: string, options: { signal: AbortSignal; timeout?: number }) => {
+        assert.equal(key, 'Enter');
+        assert.equal(options.signal.aborted, false);
+        assert.equal(options.timeout, undefined);
+        actions.push('submit');
+        page.emit('response', verification);
       },
     },
     verifyButton: {
       async click() {
         actions.push('verify');
-        page.emit('response', verification);
       },
     },
     framesAreAttached: () => false,
@@ -281,10 +293,10 @@ test('v2 releases the audio response before invoking a custom transcriber', asyn
   assert.equal(dispose.mock.callCount(), 1);
 });
 
-test('v2 calls fill once with the complete answer before verification', async t => {
+test('v2 enters and submits the complete answer with keyboard events', async t => {
   const { solver, actions } = audioSolver(t, { transcribeAudio: async () => 'test answer' });
   assert.equal(await solver.solveRecaptcha(), 'sample');
-  assert.deepEqual(actions, ['test answer', 'verify']);
+  assert.deepEqual(actions, ['clear', 'test answer', 'submit']);
 });
 
 test('v2 reports a verification HTTP error without waiting for a token', async t => {
@@ -299,7 +311,7 @@ test('v2 does not count empty transcriptions as submissions', async t => {
   const { solver, actions } = audioSolver(t, { transcribeAudio, attempts: 1 });
   assert.equal(await solver.solveRecaptcha(), 'sample');
   assert.equal(transcribeAudio.mock.callCount(), 2);
-  assert.deepEqual(actions, ['reload', 'answer', 'verify']);
+  assert.deepEqual(actions, ['reload', 'clear', 'answer', 'submit']);
 });
 
 test('v2 stops after the requested number of failed submissions', async t => {
@@ -308,7 +320,7 @@ test('v2 stops after the requested number of failed submissions', async t => {
   box.framesAreAttached = () => true;
   box.framesAreDetached = () => false;
   await assert.rejects(solver.solveRecaptcha({ attempts: 2 }), { name: 'RecaptchaSolveError' });
-  assert.deepEqual(actions, ['answer', 'verify', 'answer', 'verify']);
+  assert.deepEqual(actions, ['clear', 'answer', 'submit', 'clear', 'answer', 'submit']);
 });
 
 test('v2 preserves a transcriber failure as the cause and does not retry it', async t => {

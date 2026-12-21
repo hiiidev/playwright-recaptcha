@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1 - 2026-12-21
+
+### Fixed
+
+- The v2 solver clicks an available checkbox before waiting for its challenge frame, preventing slow frame loading from consuming the checkbox interaction window.
+- A v2 verification response no longer completes the solver before the corresponding page interaction has finished.
+- Audio answers are entered and submitted with keyboard events so reCAPTCHA works when its verification button is clipped by browser scaling.
+
 ## 1.1.0 - 2026-12-18
 
 ### Added

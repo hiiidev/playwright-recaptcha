@@ -57,11 +57,7 @@ export class RecaptchaBox {
         continue;
       }
 
-      const [checkboxVisible, audioVisible, imageVisible] = await Promise.all([
-        box.checkbox.isVisible().catch(() => false),
-        box.audioChallengeButton.isVisible().catch(() => false),
-        box.imageChallengeButton.isVisible().catch(() => false),
-      ]);
+      const checkboxVisible = await box.checkbox.isVisible().catch(() => false);
 
       if (checkboxVisible) {
         const checked = await box.checkbox.isChecked().catch(() => false);
@@ -69,6 +65,11 @@ export class RecaptchaBox {
           return box;
         }
       }
+
+      const [audioVisible, imageVisible] = await Promise.all([
+        box.audioChallengeButton.isVisible().catch(() => false),
+        box.imageChallengeButton.isVisible().catch(() => false),
+      ]);
 
       if (audioVisible) {
         const enabled = await box.audioChallengeButton.isEnabled().catch(() => false);

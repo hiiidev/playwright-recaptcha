@@ -2,7 +2,7 @@ import { test, describe, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import type { Page } from 'playwright';
+import type { Frame, Page } from 'playwright';
 import {
   CapSolverError,
   RecaptchaError,
@@ -149,6 +149,36 @@ describe('RecaptchaBox Frame Detection Logic', () => {
       RecaptchaNotFoundError
     );
   });
+
+  test('returns an unchecked box before inspecting challenge controls', async () => {
+    const checkbox = {
+      isVisible: async () => true,
+      isChecked: async () => false,
+    };
+    let challengeChecks = 0;
+    const challenge = {
+      isVisible: async () => {
+        challengeChecks++;
+        return false;
+      },
+    };
+    const anchor = {
+      name: () => 'a-fast',
+      url: () => 'https://example.invalid/recaptcha/api2/anchor',
+      isDetached: () => false,
+      getByRole: () => checkbox,
+    } as any;
+    const bframe = {
+      name: () => 'c-fast',
+      url: () => 'https://example.invalid/recaptcha/api2/bframe',
+      isDetached: () => false,
+      getByRole: () => challenge,
+    } as any;
+
+    const box = await RecaptchaBox.fromFrames([anchor, bframe]);
+    assert.strictEqual(box.anchorFrame, anchor);
+    assert.equal(challengeChecks, 0);
+  });
 });
 
 describe('Audio Conversion with FFmpeg', () => {
@@ -181,7 +211,7 @@ describe('Audio Conversion with FFmpeg', () => {
 
 describe('RecaptchaV2Solver', () => {
   function createPage(closed = false) {
-    return Object.assign(new EventEmitter(), { frames: () => [], isClosed: () => closed });
+    return Object.assign(new EventEmitter(), { frames: (): Frame[] => [], isClosed: () => closed });
   }
 
   function setupCheckbox(t: TestContext) {
@@ -192,6 +222,7 @@ describe('RecaptchaV2Solver', () => {
       framesAreAttached: () => false,
       framesAreDetached: () => true,
       anyChallengeIsVisible: async () => false,
+      challengeIsSolved: async () => false,
     };
     const fromFrames = t.mock.method(RecaptchaBox, 'fromFrames', async () => box);
     const solver = new RecaptchaV2Solver(page as unknown as Page);
@@ -260,6 +291,68 @@ describe('RecaptchaV2Solver', () => {
     assert.equal(await result, 'sample_v2_uv_token');
     assert.equal(page.listenerCount('response'), 0);
     assert.equal(page.listenerCount('close'), 0);
+    solver.close();
+  });
+
+  test('clicks an unchecked anchor before its challenge frame is available', async t => {
+    const page = createPage();
+    let checked = false;
+    const response = {
+      url: () => 'https://example.invalid/recaptcha/api2/userverify',
+      ok: () => true,
+      text: async () => '["uvresp","early-anchor-token"]',
+    };
+    const checkbox = {
+      isVisible: async () => true,
+      isChecked: async () => checked,
+      click: t.mock.fn(async () => {
+        checked = true;
+        page.emit('response', response);
+      }),
+    };
+    const anchor = {
+      name: () => 'a-early',
+      url: () => 'https://example.invalid/recaptcha/api2/anchor',
+      isDetached: () => false,
+      getByRole: () => checkbox,
+    };
+    page.frames = () => [anchor as unknown as Frame];
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+
+    assert.equal(await solver.solveRecaptcha({ wait: true }), 'early-anchor-token');
+    assert.equal(checkbox.click.mock.callCount(), 1);
+    assert.deepEqual(page.eventNames(), []);
+    solver.close();
+  });
+
+  test('waits for checkbox interaction after receiving a verification token', async t => {
+    const { page, solver, box } = setupCheckbox(t);
+    let completeInteraction!: () => void;
+    const interaction = new Promise<void>(resolve => { completeInteraction = resolve; });
+    box.framesAreAttached = () => true;
+    box.framesAreDetached = () => false;
+    box.anyChallengeIsVisible = async () => {
+      await interaction;
+      return true;
+    };
+    box.challengeIsSolved = async () => true;
+    box.checkbox.click.mock.mockImplementation(async () => {
+      page.emit('response', {
+        url: () => 'https://example.invalid/recaptcha/api2/userverify',
+        ok: () => true,
+        text: async () => '["uvresp","early-response-token"]',
+      });
+    });
+    let settled = false;
+    const pending = solver.solveRecaptcha({ wait: true }).then(token => {
+      settled = true;
+      return token;
+    });
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    completeInteraction();
+    assert.equal(await pending, 'early-response-token');
     solver.close();
   });
 
