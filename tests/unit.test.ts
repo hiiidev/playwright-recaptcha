@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import type { Frame, Page } from 'playwright';
 import {
   CapSolverError,
+  RecaptchaConnectionError,
   RecaptchaError,
   RecaptchaNotFoundError,
   RecaptchaRateLimitError,
@@ -30,6 +31,12 @@ describe('Error Classes', () => {
     const rateLimit = new RecaptchaRateLimitError();
     assert.ok(rateLimit instanceof RecaptchaSolveError);
     assert.ok(rateLimit instanceof RecaptchaError);
+
+    const connectionError = new RecaptchaConnectionError();
+    assert.ok(connectionError instanceof RecaptchaSolveError);
+    assert.ok(connectionError instanceof RecaptchaError);
+    assert.strictEqual(connectionError.name, 'RecaptchaConnectionError');
+    assert.strictEqual(connectionError.message, 'Could not connect to the reCAPTCHA service.');
 
     const timeout = new RecaptchaTimeoutError();
     assert.ok(timeout instanceof RecaptchaSolveError);
@@ -86,6 +93,14 @@ describe('Translations and Regex Patterns', () => {
     assert.match('Non sono un robot', pattern);
     // Portuguese
     assert.match('Não sou um robô', pattern);
+    // Additional locales
+    assert.match('私はロボットではありません', pattern);
+    assert.match('로봇이 아닙니다.', pattern);
+    assert.match('我不是機器人', pattern);
+    assert.match('Tôi không phải là người máy', pattern);
+    assert.match('Nie jestem robotem', pattern);
+    assert.match('Ben robot değilim', pattern);
+    assert.match('أنا لست برنامج روبوت', pattern);
 
     // Should not match random text
     assert.doesNotMatch('Click here to continue', pattern);
@@ -100,6 +115,26 @@ describe('Translations and Regex Patterns', () => {
     assert.match('Verify', verifyPattern);
     assert.match('验证', verifyPattern);
     assert.match('Подтвердить', verifyPattern);
+
+    const connectionPattern = getTranslationsPattern(
+      ELEMENT_TRANSLATIONS.could_not_connect_to_recaptcha_service
+    );
+    assert.match('Could not connect to the reCAPTCHA service.', connectionPattern);
+    assert.match('Could not connect to the reCAPTCHA service', connectionPattern);
+    assert.match('无法连接到 reCAPTCHA 服务。', connectionPattern);
+    assert.match('Не удается связаться с сервисом reCAPTCHA.', connectionPattern);
+    assert.match("Impossible d'établir une connexion avec le service reCAPTCHA.", connectionPattern);
+    assert.match('Não foi possível conectar-se ao serviço reCAPTCHA.', connectionPattern);
+    assert.match('reCAPTCHA サービスに接続できませんでした', connectionPattern);
+    assert.match('reCAPTCHA 서비스에 연결할 수 없습니다', connectionPattern);
+    assert.match('無法連至 reCAPTCHA 服務', connectionPattern);
+    assert.match('Não foi possível ligar ao serviço reCAPTCHA', connectionPattern);
+    assert.match('Không thể kết nối với dịch vụ reCAPTCHA', connectionPattern);
+    assert.match('Nie można połączyć się z usługą reCAPTCHA', connectionPattern);
+    assert.match('reCAPTCHA hizmetiyle bağlantı kurulamadı', connectionPattern);
+    assert.match('تعذَّر الاتصال بخدمة reCAPTCHA', connectionPattern);
+    assert.doesNotMatch('Could not connect to the server', connectionPattern);
+    assert.doesNotMatch('Please upgrade to a supported browser to get a reCAPTCHA challenge.', connectionPattern);
   });
 
   test('object translations have expected categories', () => {
@@ -107,6 +142,14 @@ describe('Translations and Regex Patterns', () => {
     assert.ok(OBJECT_TRANSLATIONS.crosswalks.includes('人行横道'));
     assert.ok(OBJECT_TRANSLATIONS.traffic_lights.includes('红绿灯'));
     assert.ok(OBJECT_TRANSLATIONS.bicycles.includes('自行车'));
+    assert.ok(OBJECT_TRANSLATIONS.taxis.includes('タクシー'));
+    assert.ok(OBJECT_TRANSLATIONS.taxis.includes('taksówkami'));
+    assert.ok(OBJECT_TRANSLATIONS.taxis.includes('سيارة أجرة'));
+    assert.ok(OBJECT_TRANSLATIONS.crosswalks.includes('passadeiras'));
+    assert.ok(OBJECT_TRANSLATIONS.stairs.includes('Merdiven'));
+    assert.ok(OBJECT_TRANSLATIONS.fire_hydrant.includes('소화전'));
+    assert.ok(OBJECT_TRANSLATIONS.parking_meters.includes('máy tính tiền đỗ xe'));
+    assert.ok(OBJECT_TRANSLATIONS.bridges.includes('橋梁'));
   });
 });
 
@@ -179,6 +222,107 @@ describe('RecaptchaBox Frame Detection Logic', () => {
     assert.strictEqual(box.anchorFrame, anchor);
     assert.equal(challengeChecks, 0);
   });
+
+  test('detects connection error across single- and multi-sentence localized text and respects detached frames', async () => {
+    const locator = (visible: boolean) => ({
+      first() { return this; },
+      isVisible: async () => visible,
+    });
+    const anchor = {
+      name: () => 'a-conn',
+      url: () => 'https://example.invalid/recaptcha/api2/anchor',
+      isDetached: () => false,
+    } as unknown as Frame;
+
+    const matchText = (text: string) => ({
+      isDetached: () => false,
+      getByText: (pattern: RegExp) => locator(pattern.test(text)),
+    }) as unknown as Frame;
+
+    assert.equal(
+      await new RecaptchaBox(anchor, matchText('Could not connect to the reCAPTCHA service.')).connectionErrorIsVisible(),
+      true
+    );
+    assert.equal(
+      await new RecaptchaBox(
+        anchor,
+        matchText('Could not connect to the reCAPTCHA service. Please check your internet connection and reload to get a reCAPTCHA challenge.')
+      ).connectionErrorIsVisible(),
+      true
+    );
+    assert.equal(
+      await new RecaptchaBox(
+        anchor,
+        matchText('无法连接到 reCAPTCHA 服务。请检查您的互联网连接，然后重新加载网页以获取 reCAPTCHA 验证任务。')
+      ).connectionErrorIsVisible(),
+      true
+    );
+    assert.equal(
+      await new RecaptchaBox(
+        anchor,
+        matchText('Please upgrade to a supported browser to get a reCAPTCHA challenge.')
+      ).connectionErrorIsVisible(),
+      false
+    );
+
+    const detachedFrame = {
+      isDetached: () => true,
+      getByText: () => locator(true),
+    } as unknown as Frame;
+    assert.equal(await RecaptchaBox.frameHasConnectionError(detachedFrame), false);
+    assert.equal(await new RecaptchaBox(anchor, detachedFrame).connectionErrorIsVisible(), false);
+  });
+
+  test('uses first() for text visibility checks to avoid strict-mode false negatives', async () => {
+    const strictLocator = {
+      first() {
+        return { isVisible: async () => true };
+      },
+      isVisible: async () => {
+        throw new Error('strict mode violation: resolved to 2 elements');
+      },
+    };
+    const anchor = {
+      name: () => 'a-strict',
+      url: () => 'https://example.invalid/recaptcha/api2/anchor',
+      isDetached: () => false,
+    } as unknown as Frame;
+    const bframe = {
+      isDetached: () => false,
+      getByText: () => strictLocator,
+    } as unknown as Frame;
+    const box = new RecaptchaBox(anchor, bframe);
+    assert.equal(await box.rateLimitIsVisible(), true);
+    assert.equal(await box.solveFailureIsVisible(), true);
+    assert.equal(await box.tryAgainIsVisible(), true);
+    assert.equal(await box.checkNewImagesIsVisible(), true);
+    assert.equal(await box.selectAllMatchingIsVisible(), true);
+  });
+
+  test('imageChallengeIsVisible checks isVisible before isEnabled so absent buttons do not block', async () => {
+    let enabledCalled = false;
+    const missingButton = {
+      or() { return this; },
+      first() { return this; },
+      isVisible: async () => false,
+      isEnabled: async () => {
+        enabledCalled = true;
+        return false;
+      },
+    };
+    const anchor = {
+      name: () => 'a-img',
+      url: () => 'https://example.invalid/recaptcha/api2/anchor',
+      isDetached: () => false,
+    } as unknown as Frame;
+    const bframe = {
+      isDetached: () => false,
+      getByRole: () => missingButton,
+    } as unknown as Frame;
+    const box = new RecaptchaBox(anchor, bframe);
+    assert.equal(await box.imageChallengeIsVisible(), false);
+    assert.equal(enabledCalled, false);
+  });
 });
 
 describe('Audio Conversion with FFmpeg', () => {
@@ -218,6 +362,7 @@ describe('RecaptchaV2Solver', () => {
     const page = createPage();
     const box = {
       rateLimitIsVisible: async () => false,
+      connectionErrorIsVisible: async () => false,
       checkbox: { isVisible: async () => true, click: t.mock.fn(async () => {}) },
       framesAreAttached: () => false,
       framesAreDetached: () => true,
@@ -234,11 +379,16 @@ describe('RecaptchaV2Solver', () => {
     const isVisible = t.mock.fn(async () => false);
     isVisible.mock.mockImplementationOnce(async () => true);
     const checkbox = { isVisible, isChecked: async () => false, click: t.mock.fn() };
-    const hidden = { isVisible: async () => false, isEnabled: async () => false, or() { return this; } };
+    const hidden = {
+      isVisible: async () => false,
+      isEnabled: async () => false,
+      first() { return this; },
+      or() { return this; },
+    };
     const frames = [
       {
         name: () => 'a-test', url: () => 'https://example.invalid/recaptcha/api2/anchor',
-        isDetached: () => false, getByRole: () => checkbox,
+        isDetached: () => false, getByRole: () => checkbox, getByText: () => hidden,
       },
       {
         name: () => 'c-test', url: () => 'https://example.invalid/recaptcha/api2/bframe',
@@ -310,11 +460,13 @@ describe('RecaptchaV2Solver', () => {
         page.emit('response', response);
       }),
     };
+    const hidden = { first() { return this; }, isVisible: async () => false };
     const anchor = {
       name: () => 'a-early',
       url: () => 'https://example.invalid/recaptcha/api2/anchor',
       isDetached: () => false,
       getByRole: () => checkbox,
+      getByText: () => hidden,
     };
     page.frames = () => [anchor as unknown as Frame];
     const solver = new RecaptchaV2Solver(page as unknown as Page);
@@ -452,6 +604,46 @@ describe('RecaptchaV2Solver', () => {
     await assert.rejects(solver.solveRecaptcha({ wait: true, waitTimeout: 50 }),
       { name: 'RecaptchaSolveError', message: /closed/i });
     assert.equal(page.listenerCount('response'), 0);
+    solver.close();
+  });
+
+  test('fails fast with RecaptchaConnectionError when bframe shows the fallback connection error', async t => {
+    const { page, solver, box } = setupCheckbox(t);
+    box.framesAreAttached = () => true;
+    box.framesAreDetached = () => false;
+    box.connectionErrorIsVisible = async () => true;
+    await assert.rejects(solver.solveRecaptcha({ wait: true }), RecaptchaConnectionError);
+    assert.equal(box.checkbox.click.mock.callCount(), 0);
+    assert.deepEqual(page.eventNames(), []);
+    solver.close();
+  });
+
+  test('fails fast with RecaptchaRateLimitError when rate limit appears while waiting for a challenge', async t => {
+    const { page, solver, box } = setupCheckbox(t);
+    box.framesAreAttached = () => true;
+    box.framesAreDetached = () => false;
+    let checks = 0;
+    box.rateLimitIsVisible = async () => ++checks >= 2;
+    await assert.rejects(solver.solveRecaptcha({ wait: true }), RecaptchaRateLimitError);
+    assert.deepEqual(page.eventNames(), []);
+    solver.close();
+  });
+
+  test('fails fast with RecaptchaConnectionError when a fallback frame shows the connection error', async () => {
+    const locator = (visible: boolean) => ({
+      first() { return this; },
+      isVisible: async () => visible,
+    });
+    const fallbackFrame = {
+      name: () => 'c-fallback',
+      url: () => 'https://www.google.com/recaptcha/api2/fallback?k=test',
+      isDetached: () => false,
+      getByText: (pattern: RegExp) => locator(pattern.test('无法连接到 reCAPTCHA 服务。')),
+    };
+    const page = Object.assign(createPage(), { frames: () => [fallbackFrame] });
+    const solver = new RecaptchaV2Solver(page as unknown as Page);
+    await assert.rejects(solver.solveRecaptcha({ wait: true }), RecaptchaConnectionError);
+    assert.deepEqual(page.eventNames(), []);
     solver.close();
   });
 });

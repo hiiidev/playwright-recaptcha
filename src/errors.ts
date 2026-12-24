@@ -35,6 +35,13 @@ export class RecaptchaRateLimitError extends RecaptchaSolveError {
   }
 }
 
+export class RecaptchaConnectionError extends RecaptchaSolveError {
+  constructor(message = 'Could not connect to the reCAPTCHA service.', options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'RecaptchaConnectionError';
+  }
+}
+
 export class RecaptchaTimeoutError extends RecaptchaSolveError {
   constructor(message = 'The reCAPTCHA solve timeout has been exceeded.', options?: ErrorOptions) {
     super(message, options);

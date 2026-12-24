@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Frame, Locator, Page, Response, APIResponse } from 'playwright';
 import {
   CapSolverError,
+  RecaptchaConnectionError,
   RecaptchaError,
   RecaptchaNotFoundError,
   RecaptchaRateLimitError,
@@ -92,13 +93,22 @@ export class RecaptchaV2Solver {
   }
 
   private async getTaskObject(recaptchaBox: RecaptchaBox): Promise<string | null> {
-    const taskTexts = await recaptchaBox.bframeFrame.locator('div').allInnerTexts();
-    if (taskTexts.length === 0) return null;
+    const descTexts = await recaptchaBox.bframeFrame
+      .locator(
+        '.rc-imageselect-desc-wrapper strong, .rc-imageselect-desc strong, .rc-imageselect-desc-no-canonical strong'
+      )
+      .allInnerTexts();
+    let objectName = descTexts[0]?.trim();
 
-    const lines = taskTexts[0].split('\n');
-    if (lines.length < 2) return null;
+    if (!objectName) {
+      const taskTexts = await recaptchaBox.bframeFrame.locator('div').allInnerTexts();
+      if (taskTexts.length === 0) return null;
 
-    const objectName = lines[1].trim();
+      const lines = taskTexts[0].split('\n');
+      if (lines.length < 2) return null;
+      objectName = lines[1].trim();
+    }
+
     for (const [id, translations] of Object.entries(OBJECT_ID_MAP)) {
       if (translations.includes(objectName)) {
         return id;
@@ -267,6 +277,10 @@ export class RecaptchaV2Solver {
         throw new RecaptchaRateLimitError();
       }
 
+      if (await recaptchaBox.connectionErrorIsVisible()) {
+        throw new RecaptchaConnectionError();
+      }
+
       if (await recaptchaBox.anyChallengeIsVisible()) {
         return;
       }
@@ -275,10 +289,15 @@ export class RecaptchaV2Solver {
     }
   }
 
-  private async getAudioUrl(recaptchaBox: RecaptchaBox, ctx: SolveContext): Promise<string> {
-    while (true) {
+  private async getAudioUrl(recaptchaBox: RecaptchaBox, ctx: SolveContext): Promise<string | null> {
+    const startedAt = Date.now();
+    while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
         throw new RecaptchaRateLimitError();
+      }
+
+      if (await recaptchaBox.connectionErrorIsVisible()) {
+        throw new RecaptchaConnectionError();
       }
 
       if (await recaptchaBox.audioChallengeIsVisible()) {
@@ -288,8 +307,13 @@ export class RecaptchaV2Solver {
         }
       }
 
+      if (Date.now() - startedAt >= 30_000) {
+        throw new RecaptchaTimeoutError('Timed out waiting for the audio challenge.');
+      }
+
       await ctx.pause();
     }
+    return null;
   }
 
   private async submitAudioText(
@@ -314,6 +338,10 @@ export class RecaptchaV2Solver {
         throw new RecaptchaRateLimitError();
       }
 
+      if (await recaptchaBox.connectionErrorIsVisible()) {
+        throw new RecaptchaConnectionError();
+      }
+
       if (
         !(await recaptchaBox.audioChallengeIsVisible()) ||
         (await recaptchaBox.solveFailureIsVisible()) ||
@@ -335,6 +363,10 @@ export class RecaptchaV2Solver {
     while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
         throw new RecaptchaRateLimitError();
+      }
+
+      if (await recaptchaBox.connectionErrorIsVisible()) {
+        throw new RecaptchaConnectionError();
       }
 
       if (
@@ -364,6 +396,12 @@ export class RecaptchaV2Solver {
       const image = ctx.payloadResponse ??
         await recaptchaBox.imageChallenge.locator('img').first().getAttribute('src', ctx.actionOptions());
       if (!image) {
+        if (await recaptchaBox.rateLimitIsVisible()) {
+          throw new RecaptchaRateLimitError();
+        }
+        if (await recaptchaBox.connectionErrorIsVisible()) {
+          throw new RecaptchaConnectionError();
+        }
         await ctx.pause();
         continue;
       }
@@ -376,9 +414,19 @@ export class RecaptchaV2Solver {
           recaptchaBox.newChallengeButton.click(ctx.actionOptions()),
         ]);
 
+        const payloadStartedAt = Date.now();
         while (ctx.payloadResponse === null) {
+          if (recaptchaBox.framesAreDetached()) {
+            return;
+          }
           if (await recaptchaBox.rateLimitIsVisible()) {
             throw new RecaptchaRateLimitError();
+          }
+          if (await recaptchaBox.connectionErrorIsVisible()) {
+            throw new RecaptchaConnectionError();
+          }
+          if (Date.now() - payloadStartedAt >= 30_000) {
+            throw new RecaptchaTimeoutError('Timed out waiting for the image challenge payload.');
           }
           await ctx.pause();
         }
@@ -408,8 +456,9 @@ export class RecaptchaV2Solver {
       language = 'en-US';
     }
 
-    while (true) {
+    while (recaptchaBox.framesAreAttached()) {
       const url = await this.getAudioUrl(recaptchaBox, ctx);
+      if (url === null) return;
       const text = await this.transcribeAudio(url, language, ctx);
 
       if (text !== null) {
@@ -421,7 +470,14 @@ export class RecaptchaV2Solver {
         recaptchaBox.newChallengeButton.click(ctx.actionOptions()),
       ]);
 
-      while (url === (await this.getAudioUrl(recaptchaBox, ctx))) {
+      const reloadStartedAt = Date.now();
+      while (recaptchaBox.framesAreAttached()) {
+        const nextUrl = await this.getAudioUrl(recaptchaBox, ctx);
+        if (nextUrl === null) return;
+        if (nextUrl !== url) break;
+        if (Date.now() - reloadStartedAt >= 30_000) {
+          throw new RecaptchaTimeoutError('Timed out waiting for a new audio challenge.');
+        }
         await ctx.pause();
       }
     }
@@ -538,19 +594,26 @@ export class RecaptchaV2Solver {
 
     while (true) {
       const frames = this.page.frames();
+      const candidateFrames = clickedAnchor
+        ? frames.filter(
+            (frame) =>
+              frame === clickedAnchor ||
+              !/\/recaptcha\/(api2|enterprise)\/anchor/.test(frame.url())
+          )
+        : frames;
       try {
-        recaptchaBox = await RecaptchaBox.fromFrames(
-          clickedAnchor
-            ? frames.filter(
-                (frame) =>
-                  frame === clickedAnchor ||
-                  !/\/recaptcha\/(api2|enterprise)\/anchor/.test(frame.url())
-              )
-            : frames
-        );
+        recaptchaBox = await RecaptchaBox.fromFrames(candidateFrames);
         break;
       } catch (err) {
         if (!(err instanceof RecaptchaNotFoundError)) throw err;
+        for (const frame of candidateFrames) {
+          if (
+            /\/recaptcha\/(api2|enterprise)\/(anchor|bframe|fallback)/.test(frame.url()) &&
+            (await RecaptchaBox.frameHasConnectionError(frame))
+          ) {
+            throw new RecaptchaConnectionError();
+          }
+        }
         if (!clickedAnchor) {
           for (const frame of frames) {
             if (!/\/recaptcha\/(api2|enterprise)\/anchor/.test(frame.url()) || frame.isDetached()) {
@@ -590,6 +653,10 @@ export class RecaptchaV2Solver {
       throw new RecaptchaRateLimitError();
     }
 
+    if (await recaptchaBox.connectionErrorIsVisible()) {
+      throw new RecaptchaConnectionError();
+    }
+
     const checkboxVisible = await recaptchaBox.checkbox.isVisible();
     if (!clickedAnchor && checkboxVisible) {
       const clickTimestamp = Date.now();
@@ -611,6 +678,12 @@ export class RecaptchaV2Solver {
     }
 
     while (!(await recaptchaBox.anyChallengeIsVisible())) {
+      if (await recaptchaBox.rateLimitIsVisible()) {
+        throw new RecaptchaRateLimitError();
+      }
+      if (await recaptchaBox.connectionErrorIsVisible()) {
+        throw new RecaptchaConnectionError();
+      }
       if (!checkboxVisible && !clickedAnchor) {
         throw new RecaptchaNotFoundError('Neither the checkbox nor a challenge is visible.');
       }

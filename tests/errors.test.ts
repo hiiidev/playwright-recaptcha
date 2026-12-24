@@ -51,7 +51,7 @@ for (const [waitTimeout, ms] of [[undefined, 30_000], [0.5, 500], [1000, 1_000_0
 function imageSolver(t: TestContext, solution: unknown = { objects: [0] }) {
   const get = t.mock.fn(async () => download());
   const disposeService = t.mock.fn(async () => {});
-  const post = t.mock.fn(async () => ({
+  const post = t.mock.fn(async (_url?: unknown, _opts?: { data?: { task?: { question?: string } } }) => ({
     ok: () => true,
     json: async () => ({ errorId: 0, solution }),
     dispose: disposeService,
@@ -73,8 +73,13 @@ function imageSolver(t: TestContext, solution: unknown = { objects: [0] }) {
         locator: () => ({ getAttribute: getSource }),
       }),
     },
-    bframeFrame: { locator: () => ({ allInnerTexts: async () => ['test\nbus'] }) },
+    bframeFrame: {
+      locator: (selector: string) => ({
+        allInnerTexts: async () => selector.includes('strong') ? ['bus'] : ['test\nbus'],
+      }),
+    },
     rateLimitIsVisible: async () => false,
+    connectionErrorIsVisible: async () => false,
     anyChallengeIsVisible: async () => true,
     framesAreAttached: () => true,
     framesAreDetached: () => false,
@@ -234,11 +239,13 @@ function audioSolver(t: TestContext, options: RecaptchaV2Options, status = 200) 
   });
   const actions: string[] = [];
   let revision = 0;
+  let solved = false;
   const box = {
     anchorFrame: { url: () => 'https://example.invalid/' },
     checkbox: { isVisible: async () => false },
     audioChallengeButton: { isVisible: async () => false },
     rateLimitIsVisible: async () => false,
+    connectionErrorIsVisible: async () => false,
     anyChallengeIsVisible: async () => true,
     audioChallengeIsVisible: async () => true,
     audioDownloadButton: { getAttribute: async () => 'sample-' + revision },
@@ -260,6 +267,7 @@ function audioSolver(t: TestContext, options: RecaptchaV2Options, status = 200) 
         assert.equal(options.signal.aborted, false);
         assert.equal(options.timeout, undefined);
         actions.push('submit');
+        solved = true;
         page.emit('response', verification);
       },
     },
@@ -268,9 +276,9 @@ function audioSolver(t: TestContext, options: RecaptchaV2Options, status = 200) 
         actions.push('verify');
       },
     },
-    framesAreAttached: () => false,
-    framesAreDetached: () => true,
-    challengeIsSolved: async () => false,
+    framesAreAttached: () => true,
+    framesAreDetached: () => false,
+    challengeIsSolved: async () => solved,
     solveFailureIsVisible: async () => true,
   };
   t.mock.method(RecaptchaBox, 'fromFrames', async () => box);
@@ -317,6 +325,7 @@ test('v2 does not count empty transcriptions as submissions', async t => {
 test('v2 stops after the requested number of failed submissions', async t => {
   const { solver, actions, box, verification } = audioSolver(t, { attempts: 1, transcribeAudio: async () => 'answer' });
   verification.text = async () => '';
+  box.challengeIsSolved = async () => false;
   box.framesAreAttached = () => true;
   box.framesAreDetached = () => false;
   await assert.rejects(solver.solveRecaptcha({ attempts: 2 }), { name: 'RecaptchaSolveError' });
@@ -389,4 +398,36 @@ test('v2 does not start transcription when the audio arrives after page close', 
   finish!();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(transcribeAudio.mock.callCount(), 0);
+});
+
+test('v2 times out waiting for the audio download link instead of polling forever', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { solver, box } = audioSolver(t, { transcribeAudio: async () => 'answer' });
+  box.audioChallengeIsVisible = async () => false;
+  const failed = assert.rejects(solver.solveRecaptcha(), {
+    name: 'RecaptchaTimeoutError',
+    message: /audio challenge/,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  await failed;
+});
+
+test('v2 stops waiting for an image payload after the reload timeout', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { solve, page } = imageSolver(t, { objects: [] });
+  page.emit = (() => true) as typeof page.emit;
+  const failed = assert.rejects(solve(), {
+    name: 'RecaptchaTimeoutError',
+    message: /image challenge payload/,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  await failed;
+});
+
+test('v2 reads the image task object from the description strong element before falling back', async t => {
+  const { solve, post } = imageSolver(t);
+  await assert.rejects(solve(), { name: 'RecaptchaSolveError' });
+  assert.equal(post.mock.calls[0]?.arguments[1]?.data?.task?.question, '/m/01bjv');
 });

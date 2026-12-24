@@ -1,5 +1,6 @@
 export {
   CapSolverError,
+  RecaptchaConnectionError,
   RecaptchaError,
   RecaptchaNotFoundError,
   RecaptchaRateLimitError,

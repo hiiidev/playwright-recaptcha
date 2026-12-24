@@ -1,10 +1,10 @@
 'use strict';
 
-var chunkR5ZZQED2_cjs = require('./chunk-R5ZZQED2.cjs');
+var chunkAB4UN5EV_cjs = require('./chunk-AB4UN5EV.cjs');
 
 // src/recaptchav3/index.ts
 var recaptchav3_exports = {};
-chunkR5ZZQED2_cjs.__export(recaptchav3_exports, {
+chunkAB4UN5EV_cjs.__export(recaptchav3_exports, {
   AsyncSolver: () => RecaptchaV3Solver,
   RecaptchaV3Solver: () => RecaptchaV3Solver,
   Solver: () => RecaptchaV3Solver
@@ -28,7 +28,7 @@ var RecaptchaV3Solver = class {
   }
   close() {
     this.cache = null;
-    this.pending?.(new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed."));
+    this.pending?.(new chunkAB4UN5EV_cjs.RecaptchaSolveError("The page or solver has been closed."));
     this.page.off("close", this.handleClose);
     this.page.off("framenavigated", this.handleNavigation);
     this.page.off("response", this.handleResponse);
@@ -45,13 +45,13 @@ var RecaptchaV3Solver = class {
     if (!cache || !/\/recaptcha\/(api2|enterprise)\/reload/.test(response.url())) return;
     let result;
     if (!response.ok()) {
-      result = new chunkR5ZZQED2_cjs.RecaptchaSolveError(`Verification returned HTTP ${response.status()}.`);
+      result = new chunkAB4UN5EV_cjs.RecaptchaSolveError(`Verification returned HTTP ${response.status()}.`);
     } else {
       try {
         const text = await response.text();
         result = /"rresp","(.*?)"/.exec(text)?.[1];
       } catch (cause) {
-        result = new chunkR5ZZQED2_cjs.RecaptchaSolveError("Verification response failed.", { cause });
+        result = new chunkAB4UN5EV_cjs.RecaptchaSolveError("Verification response failed.", { cause });
       }
     }
     if (cache !== this.cache || !result) return;
@@ -67,10 +67,10 @@ var RecaptchaV3Solver = class {
    * @throws RecaptchaSolveError If the page or solver has been closed.
    */
   async solveRecaptcha(timeout = this.defaultTimeout) {
-    if (!this.cache) throw new chunkR5ZZQED2_cjs.RecaptchaSolveError("The page or solver has been closed.");
+    if (!this.cache) throw new chunkAB4UN5EV_cjs.RecaptchaSolveError("The page or solver has been closed.");
     if (!Number.isFinite(timeout) || timeout <= 0 && !this.cache.result) {
       this.cache = {};
-      throw new chunkR5ZZQED2_cjs.RecaptchaTimeoutError();
+      throw new chunkAB4UN5EV_cjs.RecaptchaTimeoutError();
     }
     if (this.cache.result) {
       const { result } = this.cache;
@@ -87,7 +87,7 @@ var RecaptchaV3Solver = class {
         if (result instanceof Error) reject(result);
         else resolve(result);
       };
-      const timer = setTimeout(() => finish(new chunkR5ZZQED2_cjs.RecaptchaTimeoutError()), timeoutMs);
+      const timer = setTimeout(() => finish(new chunkAB4UN5EV_cjs.RecaptchaTimeoutError()), timeoutMs);
       this.pending = finish;
     });
   }

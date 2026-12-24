@@ -37,6 +37,12 @@ var RecaptchaRateLimitError = class extends RecaptchaSolveError {
     this.name = "RecaptchaRateLimitError";
   }
 };
+var RecaptchaConnectionError = class extends RecaptchaSolveError {
+  constructor(message = "Could not connect to the reCAPTCHA service.", options) {
+    super(message, options);
+    this.name = "RecaptchaConnectionError";
+  }
+};
 var RecaptchaTimeoutError = class extends RecaptchaSolveError {
   constructor(message = "The reCAPTCHA solve timeout has been exceeded.", options) {
     super(message, options);
@@ -46,6 +52,7 @@ var RecaptchaTimeoutError = class extends RecaptchaSolveError {
 Object.defineProperty(module.exports, 'default', { value: module.exports });
 
 exports.CapSolverError = CapSolverError;
+exports.RecaptchaConnectionError = RecaptchaConnectionError;
 exports.RecaptchaError = RecaptchaError;
 exports.RecaptchaNotFoundError = RecaptchaNotFoundError;
 exports.RecaptchaRateLimitError = RecaptchaRateLimitError;

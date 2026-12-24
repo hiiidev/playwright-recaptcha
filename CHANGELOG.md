@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 - 2026-12-25
+
+### Added
+
+- Added `RecaptchaConnectionError` (extending `RecaptchaSolveError`) and connection-error detection via `RecaptchaBox.frameHasConnectionError()` and `recaptchaBox.connectionErrorIsVisible()`, matching both standalone fallback paragraphs and multi-sentence client templates.
+- On `RecaptchaNotFoundError`, the v2 solver scans candidate `/recaptcha/(api2|enterprise)/(anchor|bframe|fallback)` frames so fallback connection errors fail fast with `RecaptchaConnectionError`.
+- Added 8 locales (`ja`, `ko`, `zh-TW`, `pt-PT`, `vi`, `pl`, `tr`, `ar`) across all 16 `ELEMENT_TRANSLATIONS` entries and 16 `OBJECT_TRANSLATIONS` categories, bringing total built-in coverage to 17 locales, and exported `getTranslationsPrefixPattern()`.
+
+### Fixed
+
+- Bounded `getAudioUrl()`, `solveAudioChallenge()`, and `solveImageChallenge()` reload/payload waits with frame-detachment exits and 30-second timeouts so detached frames or missing assets no longer hang indefinitely.
+- Checked `rateLimitIsVisible()` inside `solve()`'s challenge wait loop and `solveImageChallenge()`'s missing-image wait branch.
+- Updated `RecaptchaBox.imageChallengeIsVisible()` to check `button.first().isVisible()` before `isEnabled()`, preventing absent buttons from blocking error detection for 30 seconds.
+- Added `.first()` to all remaining text visibility checks on `RecaptchaBox` so Playwright strict-mode errors on multiple matching elements are no longer swallowed as `false`.
+- Updated `getTaskObject()` to read `.rc-imageselect-desc-wrapper strong, .rc-imageselect-desc strong, .rc-imageselect-desc-no-canonical strong` via `allInnerTexts()` before falling back to the `div` text heuristic.
+- Updated `examples/recaptchav3.js` and `README.md` to use `https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php` instead of the broken `antcpt.com` demo page, and aligned the audio-input documentation with the `fill('')` + `type()` + `Enter` behavior introduced in 1.1.1.
+
 ## 1.1.1 - 2026-12-21
 
 ### Fixed

@@ -11,15 +11,16 @@ async function main() {
 
     try {
       console.log('Navigating and capturing reCAPTCHA v3 token...');
-      await page.goto('https://antcpt.com/score_detector/');
+      await page.goto('https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php');
 
       const token = await solver.solveRecaptcha();
       console.log('Captured reCAPTCHA v3 Token:', token);
 
-      const scoreLocator = page.getByText(/Your score is: (\d\.\d)/);
+      const scoreLocator = page.getByText(/"score":\s*(\d(?:\.\d+)?)/);
       try {
         await scoreLocator.waitFor({ state: 'visible', timeout: 5000 });
-        console.log(await scoreLocator.innerText());
+        const score = /"score":\s*(\d(?:\.\d+)?)/.exec(await scoreLocator.innerText())?.[1];
+        if (score !== undefined) console.log('Detected score:', score);
       } catch (error) {
         if (error.name !== 'TimeoutError') throw error;
       }

@@ -1,6 +1,10 @@
 import type { Frame, Locator } from 'playwright';
 import { RecaptchaNotFoundError } from '../errors.js';
-import { ELEMENT_TRANSLATIONS, getTranslationsPattern } from './translations.js';
+import {
+  ELEMENT_TRANSLATIONS,
+  getTranslationsPattern,
+  getTranslationsPrefixPattern,
+} from './translations.js';
 
 export class RecaptchaBox {
   public readonly anchorFrame: Frame;
@@ -159,25 +163,45 @@ export class RecaptchaBox {
     return this.anchorFrame.isDetached() || this.bframeFrame.isDetached();
   }
 
+  public static async frameHasConnectionError(frame: Frame): Promise<boolean> {
+    if (frame.isDetached()) return false;
+    return frame
+      .getByText(
+        getTranslationsPrefixPattern(ELEMENT_TRANSLATIONS.could_not_connect_to_recaptcha_service)
+      )
+      .first()
+      .isVisible()
+      .catch(() => false);
+  }
+
   public async rateLimitIsVisible(): Promise<boolean> {
     if (this.framesAreDetached()) return false;
     return this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.try_again_later))
+      .first()
       .isVisible()
       .catch(() => false);
+  }
+
+  public async connectionErrorIsVisible(): Promise<boolean> {
+    if (this.framesAreDetached()) return false;
+    return RecaptchaBox.frameHasConnectionError(this.bframeFrame);
   }
 
   public async solveFailureIsVisible(): Promise<boolean> {
     if (this.framesAreDetached()) return false;
     return this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.multiple_correct_solutions_required))
+      .first()
       .isVisible()
       .catch(() => false);
   }
 
   public async imageChallengeIsVisible(): Promise<boolean> {
     if (this.framesAreDetached()) return false;
-    const button = this.skipButton.or(this.nextButton).or(this.verifyButton);
+    const button = this.skipButton.or(this.nextButton).or(this.verifyButton).first();
+    const visible = await button.isVisible().catch(() => false);
+    if (!visible) return false;
     return button.isEnabled().catch(() => false);
   }
 
@@ -185,6 +209,7 @@ export class RecaptchaBox {
     if (this.framesAreDetached()) return false;
     const textVisible = await this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.press_play_to_listen))
+      .first()
       .isVisible()
       .catch(() => false);
 
@@ -208,6 +233,7 @@ export class RecaptchaBox {
     if (this.framesAreDetached()) return false;
     return this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.please_try_again))
+      .first()
       .isVisible()
       .catch(() => false);
   }
@@ -216,6 +242,7 @@ export class RecaptchaBox {
     if (this.framesAreDetached()) return false;
     return this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.please_also_check_the_new_images))
+      .first()
       .isVisible()
       .catch(() => false);
   }
@@ -224,6 +251,7 @@ export class RecaptchaBox {
     if (this.framesAreDetached()) return false;
     return this.bframeFrame
       .getByText(getTranslationsPattern(ELEMENT_TRANSLATIONS.please_select_all_matching_images))
+      .first()
       .isVisible()
       .catch(() => false);
   }

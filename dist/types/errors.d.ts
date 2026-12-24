@@ -14,6 +14,9 @@ export declare class RecaptchaSolveError extends RecaptchaError {
 export declare class RecaptchaRateLimitError extends RecaptchaSolveError {
     constructor(message?: string, options?: ErrorOptions);
 }
+export declare class RecaptchaConnectionError extends RecaptchaSolveError {
+    constructor(message?: string, options?: ErrorOptions);
+}
 export declare class RecaptchaTimeoutError extends RecaptchaSolveError {
     constructor(message?: string, options?: ErrorOptions);
 }

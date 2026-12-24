@@ -63,7 +63,7 @@ yarn add recaptcha-playwright
 
 Review these changes before upgrading.
 
-- Remove the `humanTyping` and `typingDelay` options. The solver now uses `fill()` for all audio answers.
+- Remove the `humanTyping` and `typingDelay` options. (1.1.0 switched to `fill()`; 1.1.1+ clears the input with `fill('')`, types with `type()`, and submits with `Enter`.)
 - `CapSolverError` now extends `RecaptchaError`. Check for the more specific class first.
 - The v2 solver reports a missing checkbox and challenge with `RecaptchaNotFoundError`. The checkbox interaction and the final result each have a separate 30-second timeout. See [Timeouts and retries](#timeouts-and-retries).
 
@@ -79,7 +79,7 @@ TypeScript projects need Node.js types. Install `@types/node` as a development d
   - Hooks into browser network requests (`/recaptcha/api2/reload` and `/enterprise/reload`) to intercept the valid `g-recaptcha-response` token.
   - Automatically captures high-trust tokens on target pages.
 - **Proxy & Stealth Ready**: Compatible with residential/datacenter proxies and custom Playwright browser contexts.
-- **Multilingual Support**: Supports 9 languages out-of-the-box (English, Chinese, Russian, German, French, Spanish, Italian, Dutch, Portuguese).
+- **Multilingual Support**: Supports 17 locales out-of-the-box (English, Russian, Simplified Chinese, Traditional Chinese, Spanish, French, German, Dutch, Italian, Brazilian Portuguese, European Portuguese, Japanese, Korean, Vietnamese, Polish, Turkish, Arabic).
 - **TypeScript First**: Full typing support, ESM & CJS exports, and `await using` (Disposable) support.
 
 ---
@@ -88,7 +88,7 @@ TypeScript projects need Node.js types. Install `@types/node` as a development d
 
 ### 1. reCAPTCHA v2 (Audio Challenge)
 
-The solver calls [`locator.fill()`](https://playwright.dev/docs/api/class-locator#locator-fill) once per answer, replacing any previous text in the input.
+The solver clears the input with [`locator.fill('')`](https://playwright.dev/docs/api/class-locator#locator-fill), enters the answer with [`locator.type()`](https://playwright.dev/docs/api/class-locator#locator-type), and submits it by pressing `Enter`.
 
 ```javascript
 import { chromium } from 'playwright';
@@ -172,17 +172,18 @@ const solver = new recaptchav3.Solver(page, { timeout: 30 });
 
 try {
   // 2. Navigate to page
-  await page.goto('https://antcpt.com/score_detector/');
+  await page.goto('https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php');
 
   // 3. Capture token
   const token = await solver.solveRecaptcha();
   console.log('Captured v3 Token:', token);
 
   // Read detected score if available
-  const scoreLocator = page.getByText(/Your score is: (\d\.\d)/);
+  const scoreLocator = page.getByText(/"score":\s*(\d(?:\.\d+)?)/);
   try {
     await scoreLocator.waitFor({ state: 'visible', timeout: 5000 });
-    console.log(await scoreLocator.innerText());
+    const score = /"score":\s*(\d(?:\.\d+)?)/.exec(await scoreLocator.innerText())?.[1];
+    if (score !== undefined) console.log('Detected score:', score);
   } catch (error) {
     if (error.name !== 'TimeoutError') throw error;
   }
@@ -262,6 +263,7 @@ import {
   RecaptchaError,
   RecaptchaNotFoundError,
   RecaptchaRateLimitError,
+  RecaptchaConnectionError,
   RecaptchaSolveError,
   RecaptchaTimeoutError,
   CapSolverError,
@@ -271,8 +273,9 @@ import {
 `RecaptchaError` is the base class for all exceptions defined by this library. Use `instanceof` with the most specific class first. When an underlying exception is wrapped, it is available as `error.cause`.
 
 - `RecaptchaNotFoundError` indicates that no unchecked challenge was found.
-- `RecaptchaSolveError` covers exhausted attempts, failed downloads, verification errors, audio processing failures and a closed page or solver. Its subclasses are `RecaptchaRateLimitError` and `RecaptchaTimeoutError`.
+- `RecaptchaSolveError` covers exhausted attempts, failed downloads, verification errors, audio processing failures and a closed page or solver. Its subclasses are `RecaptchaRateLimitError`, `RecaptchaConnectionError` and `RecaptchaTimeoutError`.
 - `RecaptchaRateLimitError` indicates that Google reported a rate limit.
+- `RecaptchaConnectionError` indicates that reCAPTCHA reported it could not connect to the reCAPTCHA service.
 - `RecaptchaTimeoutError` indicates that a v2 or v3 operation timed out.
 - `CapSolverError` indicates a missing CapSolver API key, a failed request or an error response. It inherits from `RecaptchaError`.
 

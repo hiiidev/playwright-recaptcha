@@ -24,7 +24,9 @@ export declare class RecaptchaBox {
     get imageChallenge(): Locator;
     framesAreAttached(): boolean;
     framesAreDetached(): boolean;
+    static frameHasConnectionError(frame: Frame): Promise<boolean>;
     rateLimitIsVisible(): Promise<boolean>;
+    connectionErrorIsVisible(): Promise<boolean>;
     solveFailureIsVisible(): Promise<boolean>;
     imageChallengeIsVisible(): Promise<boolean>;
     audioChallengeIsVisible(): Promise<boolean>;
