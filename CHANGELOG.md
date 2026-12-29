@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 - 2026-12-29
+
+### Fixed
+
+- Checked `challengeIsSolved()` in both `clickCheckbox()` and the post-`clickedAnchor` challenge wait loop so direct one-click checkbox passes no longer time out after 30 seconds with `Timed out waiting for the checkbox or challenge.`.
+- Tracked `/recaptcha/(api2|enterprise)/reload` requests during a v2 solve and retried the checkbox click once after 5 seconds when no reload request was sent, no challenge appeared, and the checkbox remains visible and unchecked.
+- Added a short (up to 3 seconds) fallback poll of `textarea[name="g-recaptcha-response"]` when page interaction finishes before a `userverify` response token is captured, so direct checkbox passes can resolve from the rendered response token.
+
 ## 1.2.0 - 2026-12-25
 
 ### Added

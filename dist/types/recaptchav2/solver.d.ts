@@ -29,6 +29,7 @@ export declare class RecaptchaV2Solver {
     private getCapsolverResponse;
     private solveTiles;
     private transcribeAudio;
+    private waitForChallengeOrSolved;
     private clickCheckbox;
     private getAudioUrl;
     private submitAudioText;

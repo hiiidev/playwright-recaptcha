@@ -1116,8 +1116,9 @@ var RecaptchaV2Solver = class {
       throw new chunkAB4UN5EV_cjs.RecaptchaSolveError("Audio transcription failed.", { cause });
     }
   }
-  async clickCheckbox(recaptchaBox, ctx) {
-    await recaptchaBox.checkbox.click(ctx.actionOptions());
+  async waitForChallengeOrSolved(recaptchaBox, ctx, canRetryClick, checkboxVisible = true) {
+    let lastClickAt = Date.now();
+    let retried = false;
     while (recaptchaBox.framesAreAttached()) {
       if (await recaptchaBox.rateLimitIsVisible()) {
         throw new chunkAB4UN5EV_cjs.RecaptchaRateLimitError();
@@ -1128,8 +1129,25 @@ var RecaptchaV2Solver = class {
       if (await recaptchaBox.anyChallengeIsVisible()) {
         return;
       }
+      if (!checkboxVisible && !canRetryClick) {
+        throw new chunkAB4UN5EV_cjs.RecaptchaNotFoundError("Neither the checkbox nor a challenge is visible.");
+      }
+      if (await recaptchaBox.challengeIsSolved()) {
+        return;
+      }
+      if (canRetryClick && !retried && !ctx.reloadSeen && Date.now() - lastClickAt >= 5e3 && await recaptchaBox.checkbox.isVisible().catch(() => false) && !await recaptchaBox.checkbox.isChecked().catch(() => false)) {
+        retried = true;
+        lastClickAt = Date.now();
+        await recaptchaBox.checkbox.click(ctx.actionOptions());
+        continue;
+      }
       await ctx.pause();
     }
+  }
+  async clickCheckbox(recaptchaBox, ctx) {
+    ctx.reloadSeen = false;
+    await recaptchaBox.checkbox.click(ctx.actionOptions());
+    await this.waitForChallengeOrSolved(recaptchaBox, ctx, true, true);
   }
   async getAudioUrl(recaptchaBox, ctx) {
     const startedAt = Date.now();
@@ -1311,6 +1329,7 @@ var RecaptchaV2Solver = class {
       const ctx = {
         signal,
         payloadResponse: null,
+        reloadSeen: false,
         startTimer(ms, message) {
           clearTimeout(ctx.timer);
           ctx.timer = setTimeout(() => reject(new chunkAB4UN5EV_cjs.RecaptchaTimeoutError(message)), ms);
@@ -1320,6 +1339,11 @@ var RecaptchaV2Solver = class {
           return { signal };
         },
         pause: (ms = 250) => promises.setTimeout(ms, void 0, { signal })
+      };
+      const onRequest = (request) => {
+        if (/\/recaptcha\/(api2|enterprise)\/reload/.test(request.url())) {
+          ctx.reloadSeen = true;
+        }
       };
       const onResponse = async (response) => {
         const url = response.url();
@@ -1346,19 +1370,35 @@ var RecaptchaV2Solver = class {
         ctx.startTimer(timeoutMs);
       }
       this.cancel = onClose;
+      this.page.on("request", onRequest);
       this.page.on("response", onResponse);
       this.page.on("close", onClose);
       signal.addEventListener("abort", () => {
         clearTimeout(ctx.timer);
+        this.page.off("request", onRequest);
         this.page.off("response", onResponse);
         this.page.off("close", onClose);
         this.cancel = void 0;
       }, { once: true });
-      this.solve(options.imageChallenge ?? false, attempts, ctx).then(() => {
+      this.solve(options.imageChallenge ?? false, attempts, ctx).then(async () => {
         if (signal.aborted) return;
         interactionComplete = true;
-        if (token) resolve(token);
-        else ctx.startTimer(3e4, "Timed out waiting for the verification result.");
+        if (token) {
+          resolve(token);
+          return;
+        }
+        ctx.startTimer(3e4, "Timed out waiting for the verification result.");
+        if (typeof this.page.locator !== "function") return;
+        const deadline = Date.now() + 3e3;
+        while (!signal.aborted && !token && Date.now() < deadline) {
+          const value = await this.page.locator('textarea[name="g-recaptcha-response"]').first().inputValue({ timeout: 500 }).catch(() => "");
+          if (value) {
+            resolve(value);
+            return;
+          }
+          await ctx.pause().catch(() => {
+          });
+        }
       }, reject);
     });
     try {
@@ -1401,6 +1441,7 @@ var RecaptchaV2Solver = class {
               name: getTranslationsPattern(ELEMENT_TRANSLATIONS.im_not_a_robot)
             });
             if (await checkbox.isVisible().catch(() => false) && !await checkbox.isChecked().catch(() => false)) {
+              ctx.reloadSeen = false;
               ctx.startTimer(3e4, "Timed out waiting for the checkbox or challenge.");
               await checkbox.click(ctx.actionOptions());
               clickedAnchor = frame;
@@ -1439,18 +1480,7 @@ var RecaptchaV2Solver = class {
         await ctx.pause(timeToWait);
       }
     }
-    while (!await recaptchaBox.anyChallengeIsVisible()) {
-      if (await recaptchaBox.rateLimitIsVisible()) {
-        throw new chunkAB4UN5EV_cjs.RecaptchaRateLimitError();
-      }
-      if (await recaptchaBox.connectionErrorIsVisible()) {
-        throw new chunkAB4UN5EV_cjs.RecaptchaConnectionError();
-      }
-      if (!checkboxVisible && !clickedAnchor) {
-        throw new chunkAB4UN5EV_cjs.RecaptchaNotFoundError("Neither the checkbox nor a challenge is visible.");
-      }
-      await ctx.pause();
-    }
+    await this.waitForChallengeOrSolved(recaptchaBox, ctx, Boolean(clickedAnchor), checkboxVisible);
     clearTimeout(ctx.timer);
     if (imageChallenge && await recaptchaBox.imageChallengeButton.isVisible()) {
       await recaptchaBox.imageChallengeButton.click(ctx.actionOptions());
