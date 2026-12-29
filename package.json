@@ -52,6 +52,10 @@
   ],
   "author": "hiiidev",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hiiidev/playwright-recaptcha.git"
+  },
   "devDependencies": {
     "@types/node": "^26.6.4",
     "camoucat": "0.5.12",
